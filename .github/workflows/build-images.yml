@@ -3,6 +3,11 @@ name: Build ARM64 Images
 on:
   push:
     branches: [main]
+    paths:
+      - "apps/**"
+      - "bench/**"
+      - "schemas/**"
+      - ".github/workflows/build-images.yml"
   workflow_dispatch:
     inputs:
       targets:

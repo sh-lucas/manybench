@@ -13,10 +13,13 @@
 | `go-stdlib_sqlite_loopback_500m` | go-stdlib | sqlite | loopback | 500m | 3654.3 | 3.67 | 63.59 | 0.466 | 0.000 | 137.4 | 49.1 | 49.9% | 0 |
 | `node-express_sqlite_loopback_1000m` | node-express | sqlite | loopback | 1000m | 3607.3 | 8.07 | 18.46 | 0.738 | 0.000 | 219.8 | 56.0 | 68.3% | 0 |
 | `rust-poem_postgres_loopback_500m` | rust-poem | postgres | loopback | 500m | 3172.6 | 8.27 | 32.82 | 0.240 | 0.413 | 246.6 | 5.5 | 73.4% | 0 |
+| `go-stdlib_mysql_loopback_500m` | go-stdlib | mysql | loopback | 500m | 2687.0 | 10.90 | 30.65 | 0.384 | 0.416 | 353.5 | 9.2 | 79.4% | 0 |
+| `rust-poem_mysql_loopback_500m` | rust-poem | mysql | loopback | 500m | 2574.9 | 9.67 | 40.86 | 0.244 | 0.420 | 306.3 | 5.6 | 70.6% | 0 |
 | `node-express_sqlite_loopback_500m` | node-express | sqlite | loopback | 500m | 2184.6 | 8.49 | 58.23 | 0.470 | 0.000 | 230.6 | 52.1 | 47.7% | 0 |
 | `node-express_postgres_loopback_500m` | node-express | postgres | loopback | 500m | 1586.8 | 14.37 | 71.36 | 0.396 | 0.253 | 517.9 | 55.6 | 55.2% | 0 |
 | `node-nestjs_sqlite_loopback_500m` | node-nestjs | sqlite | loopback | 500m | 1105.4 | 14.85 | 91.48 | 0.467 | 0.000 | 455.6 | 144.3 | 42.8% | 0 |
 | `java-spring_postgres_loopback_500m_warm` | java-spring | postgres | loopback | 500m | 930.6 | 19.34 | 117.82 | 0.459 | 0.141 | 756.4 | 769.2 | 50.9% | 0 |
+| `node-nestjs_postgres_loopback_500m` | node-nestjs | postgres | loopback | 500m | 753.7 | 34.60 | 145.96 | 0.450 | 0.166 | 924.0 | 113.1 | 49.3% | 0 |
 | `java-spring_postgres_loopback_500m` | java-spring | postgres | loopback | 500m | 173.6 | 177.09 | 579.41 | 0.442 | 0.039 | 3292.0 | 310.4 | 35.7% | 0 |
 
 ## Scenario: `crud_write`
@@ -35,6 +38,9 @@
 | `node-express_postgres_loopback_500m` | node-express | postgres | loopback | 500m | 574.3 | 21.05 | 81.10 | 0.269 | 0.422 | 1413.9 | 55.6 | 63.1% | 0 |
 | `java-spring_postgres_loopback_500m_warm` | java-spring | postgres | loopback | 500m | 574.0 | 22.37 | 71.88 | 0.443 | 0.257 | 1403.0 | 769.2 | 69.8% | 0 |
 | `node-nestjs_sqlite_loopback_500m` | node-nestjs | sqlite | loopback | 500m | 442.2 | 17.97 | 114.48 | 0.459 | 0.000 | 1133.7 | 191.6 | 41.2% | 0 |
+| `node-nestjs_postgres_loopback_500m` | node-nestjs | postgres | loopback | 500m | 328.7 | 43.10 | 160.49 | 0.456 | 0.309 | 2583.5 | 119.1 | 65.1% | 0 |
+| `go-stdlib_mysql_loopback_500m` | go-stdlib | mysql | loopback | 500m | 223.4 | 65.53 | 247.19 | 0.055 | 0.216 | 1428.7 | 9.2 | 38.2% | 0 |
+| `rust-poem_mysql_loopback_500m` | rust-poem | mysql | loopback | 500m | 207.1 | 69.75 | 228.69 | 0.042 | 0.223 | 1489.3 | 5.6 | 37.6% | 0 |
 | `java-spring_postgres_loopback_500m` | java-spring | postgres | loopback | 500m | 133.1 | 104.61 | 301.14 | 0.449 | 0.083 | 4688.9 | 310.4 | 47.8% | 0 |
 
 ## Scenario: `fts_search`
@@ -53,6 +59,9 @@
 | `go-stdlib_sqlite_loopback_500m` | go-stdlib | sqlite | loopback | 500m | 166.5 | 107.16 | 492.96 | 0.453 | 0.000 | 3033.9 | 61.0 | 35.6% | 0 |
 | `java-spring_postgres_loopback_500m` | java-spring | postgres | loopback | 500m | 165.6 | 121.24 | 320.90 | 0.411 | 0.429 | 5976.5 | 310.9 | 55.0% | 0 |
 | `rust-poem_postgres_loopback_500m` | rust-poem | postgres | loopback | 500m | 164.3 | 98.61 | 511.45 | 0.028 | 0.465 | 3399.5 | 5.5 | 36.7% | 0 |
+| `node-nestjs_postgres_loopback_500m` | node-nestjs | postgres | loopback | 500m | 144.5 | 121.55 | 486.61 | 0.097 | 0.455 | 4496.3 | 119.1 | 39.7% | 0 |
+| `rust-poem_mysql_loopback_500m` | rust-poem | mysql | loopback | 500m | 118.9 | 190.79 | 496.94 | 0.026 | 0.439 | 4528.6 | 5.6 | 39.9% | 0 |
+| `go-stdlib_mysql_loopback_500m` | go-stdlib | mysql | loopback | 500m | 112.5 | 195.84 | 576.22 | 0.035 | 0.406 | 4925.8 | 9.4 | 35.5% | 0 |
 | `go-gin_sqlite_loopback_500m` | go-gin | sqlite | loopback | 500m | 108.7 | 190.53 | 712.32 | 0.469 | 0.000 | 4641.2 | 64.8 | 31.9% | 0 |
 
 ## Scenario: `tx_orders`
@@ -70,6 +79,9 @@
 | `go-stdlib_sqlite_loopback_500m` | go-stdlib | sqlite | loopback | 500m | 697.8 | 16.24 | 149.74 | 0.459 | 0.000 | 716.0 | 61.0 | 45.9% | 0 |
 | `go-stdlib_postgres_loopback_500m` | go-stdlib | postgres | loopback | 500m | 686.3 | 27.68 | 84.23 | 0.206 | 0.442 | 1090.0 | 12.2 | 63.3% | 0 |
 | `java-spring_postgres_loopback_500m_warm` | java-spring | postgres | loopback | 500m | 598.7 | 37.35 | 86.71 | 0.403 | 0.389 | 1528.5 | 769.2 | 75.8% | 0 |
+| `node-nestjs_postgres_loopback_500m` | node-nestjs | postgres | loopback | 500m | 461.8 | 48.27 | 130.37 | 0.362 | 0.419 | 1955.7 | 119.5 | 65.1% | 0 |
+| `rust-poem_mysql_loopback_500m` | rust-poem | mysql | loopback | 500m | 424.6 | 48.26 | 226.06 | 0.103 | 0.405 | 1384.0 | 5.6 | 60.1% | 0 |
+| `go-stdlib_mysql_loopback_500m` | go-stdlib | mysql | loopback | 500m | 414.1 | 49.52 | 184.56 | 0.148 | 0.381 | 1527.2 | 9.4 | 60.4% | 0 |
 | `node-express_postgres_loopback_500m` | node-express | postgres | loopback | 500m | 410.1 | 58.54 | 105.46 | 0.293 | 0.428 | 2051.7 | 56.7 | 62.3% | 0 |
 | `java-spring_postgres_loopback_500m` | java-spring | postgres | loopback | 500m | 198.8 | 104.83 | 318.59 | 0.463 | 0.155 | 3560.3 | 312.9 | 57.8% | 0 |
 
@@ -87,9 +99,12 @@
 | `go-gin_sqlite_loopback_500m` | go-gin | sqlite | loopback | 500m | 195.1 | 90.77 | 207.80 | 0.463 | 0.000 | 2582.6 | 126.7 | 32.3% | 0 |
 | `java-spring_postgres_loopback_500m_warm` | java-spring | postgres | loopback | 500m | 139.4 | 103.75 | 277.33 | 0.069 | 0.447 | 4194.8 | 769.2 | 38.0% | 0 |
 | `java-spring_postgres_loopback_500m` | java-spring | postgres | loopback | 500m | 135.2 | 104.71 | 265.47 | 0.256 | 0.435 | 5963.4 | 317.3 | 47.0% | 0 |
+| `node-nestjs_postgres_loopback_500m` | node-nestjs | postgres | loopback | 500m | 131.2 | 109.25 | 285.38 | 0.204 | 0.438 | 5662.2 | 119.6 | 44.6% | 0 |
 | `node-express_postgres_loopback_500m` | node-express | postgres | loopback | 500m | 125.8 | 107.09 | 296.04 | 0.121 | 0.471 | 5383.2 | 56.7 | 42.9% | 0 |
 | `rust-poem_postgres_loopback_500m` | rust-poem | postgres | loopback | 500m | 111.2 | 119.81 | 295.20 | 0.033 | 0.445 | 4917.3 | 5.5 | 35.9% | 0 |
 | `go-stdlib_postgres_loopback_500m` | go-stdlib | postgres | loopback | 500m | 104.7 | 117.01 | 478.92 | 0.054 | 0.448 | 5465.6 | 12.2 | 37.3% | 0 |
+| `rust-poem_mysql_loopback_500m` | rust-poem | mysql | loopback | 500m | 74.7 | 203.92 | 399.81 | 0.025 | 0.439 | 7136.4 | 5.7 | 36.9% | 0 |
+| `go-stdlib_mysql_loopback_500m` | go-stdlib | mysql | loopback | 500m | 73.6 | 204.62 | 448.91 | 0.034 | 0.409 | 7448.3 | 9.5 | 37.0% | 0 |
 
 ## Scenario: `csv_export`
 
@@ -101,12 +116,15 @@
 | `java-spring_postgres_loopback_500m_warm` | java-spring | postgres | loopback | 500m | 2.5 | 1598.28 | 2572.66 | 0.375 | 0.393 | 343157.6 | 769.2 | 51.3% | 0 |
 | `node-express_sqlite_loopback_1000m` | node-express | sqlite | loopback | 1000m | 2.3 | 1704.89 | 2983.79 | 0.954 | 0.000 | 434948.8 | 96.7 | 56.9% | 0 |
 | `go-stdlib_sqlite_loopback_1000m` | go-stdlib | sqlite | loopback | 1000m | 2.0 | 1957.33 | 2085.27 | 0.950 | 0.000 | 498610.4 | 135.6 | 63.6% | 0 |
+| `rust-poem_mysql_loopback_500m` | rust-poem | mysql | loopback | 500m | 1.4 | 2694.88 | 3516.15 | 0.132 | 0.482 | 480131.4 | 8.6 | 42.1% | 0 |
+| `go-stdlib_mysql_loopback_500m` | go-stdlib | mysql | loopback | 500m | 1.4 | 2715.62 | 3296.47 | 0.237 | 0.439 | 552610.6 | 10.5 | 48.4% | 0 |
 | `node-nestjs_sqlite_loopback_500m` | node-nestjs | sqlite | loopback | 500m | 1.1 | 3487.47 | 7248.18 | 0.484 | 0.000 | 465542.7 | 222.1 | 34.6% | 0 |
 | `node-express_sqlite_loopback_500m` | node-express | sqlite | loopback | 500m | 1.1 | 3504.51 | 5252.82 | 0.476 | 0.000 | 460095.2 | 96.0 | 33.4% | 0 |
 | `node-express_postgres_loopback_500m` | node-express | postgres | loopback | 500m | 1.0 | 3506.59 | 5274.84 | 0.452 | 0.417 | 967515.6 | 74.2 | 54.2% | 0 |
 | `go-gin_sqlite_loopback_500m` | go-gin | sqlite | loopback | 500m | 1.0 | 3691.08 | 3903.43 | 0.455 | 0.000 | 500085.6 | 126.7 | 31.7% | 0 |
 | `rust-poem_sqlite_loopback_1000m` | rust-poem | sqlite | loopback | 1000m | 1.0 | 3943.74 | 4941.14 | 0.945 | 0.000 | 994725.1 | 93.1 | 62.2% | 0 |
 | `go-stdlib_sqlite_loopback_500m` | go-stdlib | sqlite | loopback | 500m | 0.9 | 3991.79 | 4164.75 | 0.476 | 0.000 | 527526.4 | 129.6 | 36.0% | 0 |
+| `node-nestjs_postgres_loopback_500m` | node-nestjs | postgres | loopback | 500m | 0.7 | 4941.99 | 5335.71 | 0.430 | 0.142 | 899048.7 | 133.5 | 41.6% | 0 |
 | `rust-poem_sqlite_loopback_500m` | rust-poem | sqlite | loopback | 500m | 0.4 | 8122.44 | 8680.51 | 0.478 | 0.000 | 1267505.9 | 92.5 | 34.4% | 0 |
 
 ## Scenario: `image_upload`
@@ -120,11 +138,14 @@
 | `node-express_sqlite_loopback_1000m` | node-express | sqlite | loopback | 1000m | 247.0 | 10.39 | 822.68 | 0.438 | 0.000 | 1928.3 | 513.8 | 37.8% | 0 |
 | `rust-poem_sqlite_loopback_500m` | rust-poem | sqlite | loopback | 500m | 212.8 | 13.40 | 385.73 | 0.306 | 0.000 | 1573.0 | 513.7 | 33.1% | 0 |
 | `rust-poem_postgres_loopback_500m` | rust-poem | postgres | loopback | 500m | 207.6 | 19.76 | 359.66 | 0.277 | 0.082 | 2013.6 | 513.2 | 43.5% | 0 |
+| `go-stdlib_mysql_loopback_500m` | go-stdlib | mysql | loopback | 500m | 191.9 | 26.05 | 358.43 | 0.152 | 0.124 | 1684.6 | 515.9 | 40.9% | 0 |
 | `go-gin_sqlite_loopback_500m` | go-gin | sqlite | loopback | 500m | 180.7 | 8.44 | 858.91 | 0.220 | 0.000 | 1340.8 | 514.0 | 25.7% | 0 |
 | `node-express_sqlite_loopback_500m` | node-express | sqlite | loopback | 500m | 177.3 | 11.23 | 702.97 | 0.310 | 0.000 | 1904.3 | 513.5 | 29.4% | 0 |
 | `node-nestjs_sqlite_loopback_500m` | node-nestjs | sqlite | loopback | 500m | 173.3 | 9.82 | 1394.70 | 0.217 | 0.000 | 1363.3 | 513.2 | 31.0% | 0 |
 | `node-express_postgres_loopback_500m` | node-express | postgres | loopback | 500m | 166.7 | 25.67 | 674.63 | 0.336 | 0.066 | 2776.6 | 513.6 | 40.5% | 0 |
 | `java-spring_postgres_loopback_500m_warm` | java-spring | postgres | loopback | 500m | 155.7 | 19.01 | 661.84 | 0.359 | 0.057 | 3068.9 | 769.5 | 43.8% | 0 |
+| `rust-poem_mysql_loopback_500m` | rust-poem | mysql | loopback | 500m | 146.8 | 33.15 | 588.55 | 0.206 | 0.125 | 2584.9 | 512.8 | 44.8% | 0 |
+| `node-nestjs_postgres_loopback_500m` | node-nestjs | postgres | loopback | 500m | 135.7 | 28.12 | 980.08 | 0.276 | 0.073 | 3015.1 | 513.7 | 38.4% | 0 |
 | `java-spring_postgres_loopback_500m` | java-spring | postgres | loopback | 500m | 82.2 | 55.98 | 2021.51 | 0.437 | 0.037 | 6691.9 | 769.2 | 44.1% | 0 |
 
 ## Scenario: `io_in_tx`
@@ -133,7 +154,10 @@
 |---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `rust-poem_postgres_loopback_500m` | rust-poem | postgres | loopback | 500m | 541.0 | 42.95 | 68.41 | 0.153 | 0.420 | 1203.2 | 513.2 | 71.8% | 0 |
 | `go-stdlib_postgres_loopback_500m` | go-stdlib | postgres | loopback | 500m | 513.2 | 43.88 | 78.35 | 0.236 | 0.441 | 1497.9 | 522.8 | 74.4% | 0 |
+| `rust-poem_mysql_loopback_500m` | rust-poem | mysql | loopback | 500m | 329.2 | 66.29 | 186.99 | 0.119 | 0.377 | 1722.9 | 512.8 | 63.3% | 0 |
+| `node-nestjs_postgres_loopback_500m` | node-nestjs | postgres | loopback | 500m | 310.1 | 69.28 | 205.66 | 0.441 | 0.319 | 2743.2 | 513.7 | 67.8% | 0 |
 | `node-express_postgres_loopback_500m` | node-express | postgres | loopback | 500m | 298.8 | 73.92 | 184.57 | 0.406 | 0.387 | 3050.2 | 513.6 | 69.6% | 0 |
+| `go-stdlib_mysql_loopback_500m` | go-stdlib | mysql | loopback | 500m | 294.3 | 71.83 | 251.29 | 0.153 | 0.331 | 1991.5 | 515.9 | 62.0% | 0 |
 | `java-spring_postgres_loopback_500m_warm` | java-spring | postgres | loopback | 500m | 277.9 | 79.08 | 217.09 | 0.431 | 0.226 | 2751.5 | 769.5 | 63.5% | 0 |
 | `java-spring_postgres_loopback_500m` | java-spring | postgres | loopback | 500m | 156.4 | 137.96 | 300.31 | 0.450 | 0.136 | 4252.6 | 769.2 | 53.0% | 0 |
 | `rust-poem_sqlite_loopback_500m` | rust-poem | sqlite | loopback | 500m | 36.8 | 638.68 | 690.72 | 0.032 | 0.000 | 932.0 | 513.7 | 11.2% | 0 |
