@@ -1,0 +1,51 @@
+{
+  "meta": {
+    "stack": "node-express",
+    "db": "sqlite",
+    "net": "tailscale",
+    "cpu_limit": "500m",
+    "label": "node-express_sqlite_tailscale_500m"
+  },
+  "load": {
+    "scenario": "csv_export",
+    "target_url": "https://bench.example.com",
+    "concurrency": 4,
+    "warmup_sec": 0,
+    "duration_sec": 20.001,
+    "total_reqs": 23,
+    "success_reqs": 23,
+    "error_reqs": 0,
+    "status_counts": {
+      "200": 23
+    },
+    "rps": 1.15,
+    "success_rps": 1.15,
+    "bytes_read": 143715592,
+    "mb_per_sec": 6.85,
+    "latency_ms_mean": 3214.237,
+    "latency_ms_p50": 3407.8,
+    "latency_ms_p90": 3473.417,
+    "latency_ms_p95": 3489.634,
+    "latency_ms_p99": 3533.399,
+    "latency_ms_max": 3533.399
+  },
+  "telemetry": {
+    "window_sec": 21.251,
+    "vm_cpu_pct": 43.5,
+    "api": {
+      "usage_usec": 10051109,
+      "user_usec": 9421047,
+      "system_usec": 630061,
+      "avg_cores": 0.473,
+      "cpu_usec_per_req": 437004.74,
+      "nr_periods": 203,
+      "nr_throttled": 200,
+      "throttled_pct": 98.52,
+      "throttled_usec": 14273830,
+      "mem_current_mb": 90.24,
+      "mem_peak_mb": 90.88
+    },
+    "db": null,
+    "total_cpu_usec_per_req": 437004.74
+  }
+}

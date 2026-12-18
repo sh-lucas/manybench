@@ -1,0 +1,51 @@
+{
+  "meta": {
+    "stack": "go-stdlib",
+    "db": "sqlite",
+    "net": "tailscale",
+    "cpu_limit": "500m",
+    "label": "go-stdlib_sqlite_tailscale_500m"
+  },
+  "load": {
+    "scenario": "io_in_tx",
+    "target_url": "https://bench.example.com",
+    "concurrency": 24,
+    "warmup_sec": 0,
+    "duration_sec": 12.002,
+    "total_reqs": 436,
+    "success_reqs": 436,
+    "error_reqs": 0,
+    "status_counts": {
+      "201": 436
+    },
+    "rps": 36.33,
+    "success_rps": 36.33,
+    "bytes_read": 71887,
+    "mb_per_sec": 0.01,
+    "latency_ms_mean": 630.509,
+    "latency_ms_p50": 479.085,
+    "latency_ms_p90": 1351.781,
+    "latency_ms_p95": 1723.515,
+    "latency_ms_p99": 2416.775,
+    "latency_ms_max": 6217.083
+  },
+  "telemetry": {
+    "window_sec": 13.921,
+    "vm_cpu_pct": 16.36,
+    "api": {
+      "usage_usec": 632660,
+      "user_usec": 359512,
+      "system_usec": 273148,
+      "avg_cores": 0.0454,
+      "cpu_usec_per_req": 1451.06,
+      "nr_periods": 122,
+      "nr_throttled": 0,
+      "throttled_pct": 0.0,
+      "throttled_usec": 0,
+      "mem_current_mb": 311.53,
+      "mem_peak_mb": 314.61
+    },
+    "db": null,
+    "total_cpu_usec_per_req": 1451.06
+  }
+}

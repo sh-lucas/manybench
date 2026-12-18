@@ -1,0 +1,51 @@
+{
+  "meta": {
+    "stack": "rust-poem",
+    "db": "sqlite",
+    "net": "wan-cf",
+    "cpu_limit": "500m",
+    "label": "rust-poem_sqlite_wan-cf_500m"
+  },
+  "load": {
+    "scenario": "fts_search",
+    "target_url": "https://bench.example.com",
+    "concurrency": 24,
+    "warmup_sec": 0,
+    "duration_sec": 10.01,
+    "total_reqs": 1319,
+    "success_reqs": 1319,
+    "error_reqs": 0,
+    "status_counts": {
+      "200": 1319
+    },
+    "rps": 131.76,
+    "success_rps": 131.76,
+    "bytes_read": 8817642,
+    "mb_per_sec": 0.84,
+    "latency_ms_mean": 179.953,
+    "latency_ms_p50": 170.713,
+    "latency_ms_p90": 188.371,
+    "latency_ms_p95": 203.394,
+    "latency_ms_p99": 458.047,
+    "latency_ms_max": 766.68
+  },
+  "telemetry": {
+    "window_sec": 14.318,
+    "vm_cpu_pct": 21.92,
+    "api": {
+      "usage_usec": 1981739,
+      "user_usec": 1556755,
+      "system_usec": 424984,
+      "avg_cores": 0.1384,
+      "cpu_usec_per_req": 1502.46,
+      "nr_periods": 101,
+      "nr_throttled": 0,
+      "throttled_pct": 0.0,
+      "throttled_usec": 0,
+      "mem_current_mb": 74.74,
+      "mem_peak_mb": 257.72
+    },
+    "db": null,
+    "total_cpu_usec_per_req": 1502.46
+  }
+}
