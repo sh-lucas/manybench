@@ -1,0 +1,64 @@
+{
+  "meta": {
+    "stack": "java-spring",
+    "db": "postgres",
+    "net": "loopback",
+    "cpu_limit": "500m",
+    "label": "java-spring_postgres_loopback_500m_warm"
+  },
+  "load": {
+    "scenario": "crud_write",
+    "target_url": "http://10.43.0.10:8080",
+    "concurrency": 16,
+    "warmup_sec": 0,
+    "duration_sec": 12.001,
+    "total_reqs": 6889,
+    "success_reqs": 6889,
+    "error_reqs": 0,
+    "status_counts": {
+      "200": 3444,
+      "201": 3445
+    },
+    "rps": 574.03,
+    "success_rps": 574.03,
+    "bytes_read": 1556628,
+    "mb_per_sec": 0.12,
+    "latency_ms_mean": 27.794,
+    "latency_ms_p50": 22.37,
+    "latency_ms_p90": 51.498,
+    "latency_ms_p95": 59.273,
+    "latency_ms_p99": 71.881,
+    "latency_ms_max": 99.753
+  },
+  "telemetry": {
+    "window_sec": 13.815,
+    "vm_cpu_pct": 69.84,
+    "api": {
+      "usage_usec": 6119386,
+      "user_usec": 4620970,
+      "system_usec": 1498417,
+      "avg_cores": 0.443,
+      "cpu_usec_per_req": 888.28,
+      "nr_periods": 129,
+      "nr_throttled": 118,
+      "throttled_pct": 91.47,
+      "throttled_usec": 2237344,
+      "mem_current_mb": 395.3,
+      "mem_peak_mb": 769.17
+    },
+    "db": {
+      "usage_usec": 3545755,
+      "user_usec": 1456363,
+      "system_usec": 2089392,
+      "avg_cores": 0.2567,
+      "cpu_usec_per_req": 514.7,
+      "nr_periods": 126,
+      "nr_throttled": 0,
+      "throttled_pct": 0.0,
+      "throttled_usec": 0,
+      "mem_current_mb": 391.48,
+      "mem_peak_mb": 450.6
+    },
+    "total_cpu_usec_per_req": 1402.98
+  }
+}
