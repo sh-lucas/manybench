@@ -104,7 +104,7 @@ ${INIT_CONTAINERS}
 ${JAVA_OPTS_ENV}
           resources:
             requests:
-              cpu: "${CPU_LIMIT}"
+              cpu: "100m"
               memory: "128Mi"
             limits:
               cpu: "${CPU_LIMIT}"
