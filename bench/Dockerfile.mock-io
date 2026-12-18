@@ -1,0 +1,11 @@
+FROM golang:1.27-alpine AS builder
+WORKDIR /src
+COPY bench/go.mod bench/go.sum* ./
+COPY bench/cmd/mock-io ./cmd/mock-io
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /mock-io ./cmd/mock-io
+
+FROM scratch
+COPY --from=builder /mock-io /mock-io
+ENV PORT=8081
+EXPOSE 8081
+ENTRYPOINT ["/mock-io"]
