@@ -1,0 +1,63 @@
+{
+  "meta": {
+    "stack": "java-spring",
+    "db": "mysql",
+    "net": "loopback",
+    "cpu_limit": "500m",
+    "label": "java-spring_mysql_loopback_500m"
+  },
+  "load": {
+    "scenario": "fts_search",
+    "target_url": "http://10.43.0.10:8080",
+    "concurrency": 24,
+    "warmup_sec": 0,
+    "duration_sec": 12.001,
+    "total_reqs": 1289,
+    "success_reqs": 1289,
+    "error_reqs": 0,
+    "status_counts": {
+      "200": 1289
+    },
+    "rps": 107.41,
+    "success_rps": 107.41,
+    "bytes_read": 8539826,
+    "mb_per_sec": 0.68,
+    "latency_ms_mean": 221.94,
+    "latency_ms_p50": 207.111,
+    "latency_ms_p90": 345.771,
+    "latency_ms_p95": 388.46,
+    "latency_ms_p99": 487.956,
+    "latency_ms_max": 654.516
+  },
+  "telemetry": {
+    "window_sec": 13.884,
+    "vm_cpu_pct": 58.21,
+    "api": {
+      "usage_usec": 6027986,
+      "user_usec": 5487068,
+      "system_usec": 540917,
+      "avg_cores": 0.4342,
+      "cpu_usec_per_req": 4676.48,
+      "nr_periods": 130,
+      "nr_throttled": 109,
+      "throttled_pct": 83.85,
+      "throttled_usec": 3473612,
+      "mem_current_mb": 319.07,
+      "mem_peak_mb": 319.68
+    },
+    "db": {
+      "usage_usec": 6083250,
+      "user_usec": 5456304,
+      "system_usec": 626947,
+      "avg_cores": 0.4381,
+      "cpu_usec_per_req": 4719.36,
+      "nr_periods": 132,
+      "nr_throttled": 118,
+      "throttled_pct": 89.39,
+      "throttled_usec": 2870264,
+      "mem_current_mb": 842.53,
+      "mem_peak_mb": 846.73
+    },
+    "total_cpu_usec_per_req": 9395.84
+  }
+}

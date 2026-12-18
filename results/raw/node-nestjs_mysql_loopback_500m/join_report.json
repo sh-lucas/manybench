@@ -1,0 +1,63 @@
+{
+  "meta": {
+    "stack": "node-nestjs",
+    "db": "mysql",
+    "net": "loopback",
+    "cpu_limit": "500m",
+    "label": "node-nestjs_mysql_loopback_500m"
+  },
+  "load": {
+    "scenario": "join_report",
+    "target_url": "http://10.43.0.10:8080",
+    "concurrency": 16,
+    "warmup_sec": 0,
+    "duration_sec": 12.002,
+    "total_reqs": 919,
+    "success_reqs": 919,
+    "error_reqs": 0,
+    "status_counts": {
+      "200": 919
+    },
+    "rps": 76.57,
+    "success_rps": 76.57,
+    "bytes_read": 17109149,
+    "mb_per_sec": 1.36,
+    "latency_ms_mean": 207.47,
+    "latency_ms_p50": 201.851,
+    "latency_ms_p90": 302.068,
+    "latency_ms_p95": 319.296,
+    "latency_ms_p99": 385.247,
+    "latency_ms_max": 463.773
+  },
+  "telemetry": {
+    "window_sec": 13.484,
+    "vm_cpu_pct": 44.78,
+    "api": {
+      "usage_usec": 1492774,
+      "user_usec": 1296143,
+      "system_usec": 196631,
+      "avg_cores": 0.1107,
+      "cpu_usec_per_req": 1624.35,
+      "nr_periods": 125,
+      "nr_throttled": 2,
+      "throttled_pct": 1.6,
+      "throttled_usec": 20658,
+      "mem_current_mb": 112.2,
+      "mem_peak_mb": 112.76
+    },
+    "db": {
+      "usage_usec": 6134900,
+      "user_usec": 5912224,
+      "system_usec": 222677,
+      "avg_cores": 0.455,
+      "cpu_usec_per_req": 6675.63,
+      "nr_periods": 133,
+      "nr_throttled": 119,
+      "throttled_pct": 89.47,
+      "throttled_usec": 2189054,
+      "mem_current_mb": 795.64,
+      "mem_peak_mb": 799.96
+    },
+    "total_cpu_usec_per_req": 8299.98
+  }
+}
