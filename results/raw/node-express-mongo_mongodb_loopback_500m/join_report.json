@@ -1,0 +1,63 @@
+{
+  "meta": {
+    "stack": "node-express-mongo",
+    "db": "mongodb",
+    "net": "loopback",
+    "cpu_limit": "500m",
+    "label": "node-express-mongo_mongodb_loopback_500m"
+  },
+  "load": {
+    "scenario": "join_report",
+    "target_url": "http://10.43.0.10:8080",
+    "concurrency": 16,
+    "warmup_sec": 0,
+    "duration_sec": 12.003,
+    "total_reqs": 193,
+    "success_reqs": 193,
+    "error_reqs": 0,
+    "status_counts": {
+      "200": 193
+    },
+    "rps": 16.08,
+    "success_rps": 16.08,
+    "bytes_read": 3593586,
+    "mb_per_sec": 0.29,
+    "latency_ms_mean": 947.456,
+    "latency_ms_p50": 944.003,
+    "latency_ms_p90": 1223.38,
+    "latency_ms_p95": 1294.153,
+    "latency_ms_p99": 1409.986,
+    "latency_ms_max": 1472.509
+  },
+  "telemetry": {
+    "window_sec": 13.941,
+    "vm_cpu_pct": 48.06,
+    "api": {
+      "usage_usec": 2967258,
+      "user_usec": 2759236,
+      "system_usec": 208023,
+      "avg_cores": 0.2128,
+      "cpu_usec_per_req": 15374.39,
+      "nr_periods": 135,
+      "nr_throttled": 23,
+      "throttled_pct": 17.04,
+      "throttled_usec": 1470946,
+      "mem_current_mb": 96.92,
+      "mem_peak_mb": 99.3
+    },
+    "db": {
+      "usage_usec": 6879528,
+      "user_usec": 6393990,
+      "system_usec": 485538,
+      "avg_cores": 0.4935,
+      "cpu_usec_per_req": 35645.22,
+      "nr_periods": 141,
+      "nr_throttled": 136,
+      "throttled_pct": 96.45,
+      "throttled_usec": 8651500,
+      "mem_current_mb": 414.06,
+      "mem_peak_mb": 419.29
+    },
+    "total_cpu_usec_per_req": 51019.61
+  }
+}
