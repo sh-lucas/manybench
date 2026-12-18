@@ -1,0 +1,63 @@
+{
+  "meta": {
+    "stack": "go-stdlib",
+    "db": "postgres",
+    "net": "loopback-tls",
+    "cpu_limit": "500m",
+    "label": "go-stdlib_postgres-tls_loopback_500m"
+  },
+  "load": {
+    "scenario": "tx_orders",
+    "target_url": "http://10.43.0.10:8080",
+    "concurrency": 24,
+    "warmup_sec": 0,
+    "duration_sec": 12.003,
+    "total_reqs": 6586,
+    "success_reqs": 6586,
+    "error_reqs": 0,
+    "status_counts": {
+      "201": 6586
+    },
+    "rps": 548.7,
+    "success_rps": 548.7,
+    "bytes_read": 1084923,
+    "mb_per_sec": 0.09,
+    "latency_ms_mean": 43.654,
+    "latency_ms_p50": 34.653,
+    "latency_ms_p90": 70.722,
+    "latency_ms_p95": 76.876,
+    "latency_ms_p99": 97.365,
+    "latency_ms_max": 711.65
+  },
+  "telemetry": {
+    "window_sec": 14.115,
+    "vm_cpu_pct": 58.62,
+    "api": {
+      "usage_usec": 2578558,
+      "user_usec": 1204866,
+      "system_usec": 1373692,
+      "avg_cores": 0.1827,
+      "cpu_usec_per_req": 391.52,
+      "nr_periods": 122,
+      "nr_throttled": 0,
+      "throttled_pct": 0.0,
+      "throttled_usec": 0,
+      "mem_current_mb": 12.99,
+      "mem_peak_mb": 14.38
+    },
+    "db": {
+      "usage_usec": 6042208,
+      "user_usec": 2906614,
+      "system_usec": 3135595,
+      "avg_cores": 0.4281,
+      "cpu_usec_per_req": 917.43,
+      "nr_periods": 127,
+      "nr_throttled": 114,
+      "throttled_pct": 89.76,
+      "throttled_usec": 6202794,
+      "mem_current_mb": 212.63,
+      "mem_peak_mb": 240.18
+    },
+    "total_cpu_usec_per_req": 1308.95
+  }
+}

@@ -1,0 +1,97 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-tls
+  namespace: manybench
+  labels:
+    app: postgres
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      initContainers:
+        - name: gen-certs
+          image: alpine:3.21
+          command:
+            - sh
+            - -c
+            - |
+              apk add --no-cache openssl >/dev/null
+              openssl req -new -x509 -days 7 -nodes -text -out /certs/server.crt -keyout /certs/server.key -subj "/CN=postgres-tls"
+              chown 70:70 /certs/server.key /certs/server.crt
+              chmod 600 /certs/server.key
+          volumeMounts:
+            - name: certs
+              mountPath: /certs
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          args:
+            - "-c"
+            - "shared_buffers=256MB"
+            - "-c"
+            - "effective_cache_size=512MB"
+            - "-c"
+            - "work_mem=8MB"
+            - "-c"
+            - "max_connections=100"
+            - "-c"
+            - "synchronous_commit=on"
+            - "-c"
+            - "ssl=on"
+            - "-c"
+            - "ssl_cert_file=/certs/server.crt"
+            - "-c"
+            - "ssl_key_file=/certs/server.key"
+          env:
+            - name: POSTGRES_USER
+              value: manybench
+            - name: POSTGRES_PASSWORD
+              value: manybench
+            - name: POSTGRES_DB
+              value: manybench
+          ports:
+            - containerPort: 5432
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "manybench", "-d", "manybench"]
+            initialDelaySeconds: 3
+            periodSeconds: 3
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+            - name: certs
+              mountPath: /certs
+      volumes:
+        - name: pgdata
+          emptyDir: {}
+        - name: certs
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-tls
+  namespace: manybench
+spec:
+  selector:
+    app: postgres-tls
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: 5432
