@@ -1,0 +1,780 @@
+package main
+
+import (
+	"bufio"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/csv"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/gin-gonic/gin"
+)
+
+const maxUploadBytes = 10 << 20
+
+func (a *App) registerRoutes(r *gin.Engine) {
+	r.GET("/health", a.handleHealth)
+
+	r.GET("/api/products", a.handleListProducts)
+	r.POST("/api/products", a.handleCreateProduct)
+	r.GET("/api/products/search", a.handleSearchProducts)
+	r.GET("/api/products/:id", a.handleGetProduct)
+	r.PUT("/api/products/:id", a.handleUpdateProduct)
+	r.DELETE("/api/products/:id", a.handleDeleteProduct)
+
+	r.POST("/api/orders", a.handleCreateOrder)
+	r.POST("/api/orders/with-io", a.handleCreateOrderWithIO)
+
+	r.GET("/api/reports/orders", a.handleOrderReport)
+	r.GET("/api/exports/orders.csv", a.handleExportOrdersCSV)
+
+	r.POST("/api/uploads", a.handleUpload)
+	r.DELETE("/api/uploads/:id", a.handleDeleteUpload)
+}
+
+func (a *App) handleHealth(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"status": "ok",
+		"stack":  "go-gin",
+		"db":     a.driver,
+	})
+}
+
+func parseID(c *gin.Context) (int64, bool) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+		return 0, false
+	}
+	return id, true
+}
+
+func (a *App) getProductByID(c *gin.Context, id int64) (Product, error) {
+	row := a.readDB().QueryRowContext(c.Request.Context(),
+		a.rebind("SELECT "+productCols+" FROM products WHERE id = ?"), id)
+	return scanProduct(row)
+}
+
+func (a *App) handleGetProduct(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		return
+	}
+	p, err := a.getProductByID(c, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "product not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, p)
+}
+
+func (a *App) handleListProducts(c *gin.Context) {
+	limit := clampInt(parseIntDefault(c.Query("limit"), 20), 1, 100)
+	offset := parseIntDefault(c.Query("offset"), 0)
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := a.readDB().QueryContext(c.Request.Context(),
+		a.rebind("SELECT "+productCols+" FROM products ORDER BY id ASC LIMIT ? OFFSET ?"),
+		limit, offset)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	items := make([]Product, 0, limit)
+	for rows.Next() {
+		p, err := scanProduct(rows)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		items = append(items, p)
+	}
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"items":  items,
+		"limit":  limit,
+		"offset": offset,
+	})
+}
+
+type productCreateInput struct {
+	CategoryID  int64  `json:"category_id"`
+	SKU         string `json:"sku"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	PriceCents  int64  `json:"price_cents"`
+	Stock       int64  `json:"stock"`
+	Status      string `json:"status"`
+}
+
+func (a *App) handleCreateProduct(c *gin.Context) {
+	var in productCreateInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if in.Status == "" {
+		in.Status = "active"
+	}
+	now := time.Now().UTC()
+	query := a.rebind("INSERT INTO products (category_id, sku, name, description, price_cents, stock, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+	id, err := insertReturningID(c.Request.Context(), a.writeDB(), a.driver, query,
+		in.CategoryID, in.SKU, in.Name, in.Description, in.PriceCents, in.Stock, in.Status, a.timeValue(now))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	p := Product{
+		ID:          id,
+		CategoryID:  in.CategoryID,
+		SKU:         in.SKU,
+		Name:        in.Name,
+		Description: in.Description,
+		PriceCents:  in.PriceCents,
+		Stock:       in.Stock,
+		Status:      in.Status,
+		CreatedAt:   now.Format(time.RFC3339),
+	}
+	c.JSON(http.StatusCreated, p)
+}
+
+type productUpdateInput struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	PriceCents  int64  `json:"price_cents"`
+	Stock       int64  `json:"stock"`
+	Status      string `json:"status"`
+}
+
+func (a *App) handleUpdateProduct(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		return
+	}
+	var in productUpdateInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	ctx := c.Request.Context()
+	_, err := a.writeDB().ExecContext(ctx,
+		a.rebind("UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? WHERE id = ?"),
+		in.Name, in.Description, in.PriceCents, in.Stock, in.Status, id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	row := a.writeDB().QueryRowContext(ctx,
+		a.rebind("SELECT "+productCols+" FROM products WHERE id = ?"), id)
+	p, err := scanProduct(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "product not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, p)
+}
+
+func (a *App) handleDeleteProduct(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		return
+	}
+	res, err := a.writeDB().ExecContext(c.Request.Context(),
+		a.rebind("DELETE FROM products WHERE id = ?"), id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if n == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "product not found"})
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (a *App) handleSearchProducts(c *gin.Context) {
+	q := c.Query("q")
+	if q == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "query parameter q is required"})
+		return
+	}
+	limit := clampInt(parseIntDefault(c.Query("limit"), 20), 1, 100)
+	items := make([]Product, 0)
+
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	ctx := c.Request.Context()
+	switch a.driver {
+	case "sqlite":
+		match := sanitizeFTSQuery(q)
+		if match == "" {
+			c.JSON(http.StatusOK, gin.H{"items": items, "query": q, "count": 0})
+			return
+		}
+		rows, err = a.readDB().QueryContext(ctx,
+			"SELECT p.id, p.category_id, p.sku, p.name, p.description, p.price_cents, p.stock, p.status, p.created_at "+
+				"FROM products_fts f JOIN products p ON p.id = f.rowid "+
+				"WHERE products_fts MATCH ? ORDER BY bm25(products_fts) LIMIT ?",
+			match, limit)
+	case "postgres":
+		rows, err = a.readDB().QueryContext(ctx,
+			a.rebind("SELECT "+productCols+" FROM products "+
+				"WHERE to_tsvector('english', name || ' ' || description) @@ plainto_tsquery('english', ?) "+
+				"ORDER BY ts_rank(to_tsvector('english', name || ' ' || description), plainto_tsquery('english', ?)) DESC LIMIT ?"),
+			q, q, limit)
+	case "mysql":
+		rows, err = a.readDB().QueryContext(ctx,
+			"SELECT "+productCols+" FROM products "+
+				"WHERE MATCH(name, description) AGAINST(? IN NATURAL LANGUAGE MODE) LIMIT ?",
+			q, limit)
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "unsupported driver"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		p, err := scanProduct(rows)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		items = append(items, p)
+	}
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"items": items,
+		"query": q,
+		"count": len(items),
+	})
+}
+
+type orderInput struct {
+	UserID    int64  `json:"user_id"`
+	ProductID int64  `json:"product_id"`
+	Quantity  int64  `json:"quantity"`
+	Notes     string `json:"notes"`
+}
+
+func (a *App) lockProductInTx(ctx *gin.Context, tx *writeTx, productID int64) (int64, int64, error) {
+	q := "SELECT price_cents, stock FROM products WHERE id = ?"
+	if a.driver != "sqlite" {
+		q += " FOR UPDATE"
+	}
+	var price, stock int64
+	err := tx.QueryRowContext(ctx.Request.Context(), q, productID).Scan(&price, &stock)
+	return price, stock, err
+}
+
+func (a *App) handleCreateOrder(c *gin.Context) {
+	var in orderInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if in.Quantity < 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "quantity must be >= 1"})
+		return
+	}
+	ctx := c.Request.Context()
+	tx, err := a.beginWriteTx(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer tx.Rollback()
+
+	price, stock, err := a.lockProductInTx(c, tx, in.ProductID)
+	if errors.Is(err, sql.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "product not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if stock < in.Quantity {
+		c.JSON(http.StatusConflict, gin.H{"error": "insufficient stock"})
+		return
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE products SET stock = stock - ? WHERE id = ?", in.Quantity, in.ProductID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	total := price * in.Quantity
+	now := time.Now().UTC()
+	query := "INSERT INTO orders (user_id, product_id, quantity, total_cents, status, notes, created_at) VALUES (?, ?, ?, ?, 'confirmed', ?, ?)"
+	id, err := insertReturningID(ctx, tx, a.driver, query,
+		in.UserID, in.ProductID, in.Quantity, total, in.Notes, a.timeValue(now))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	order := Order{
+		ID:         id,
+		UserID:     in.UserID,
+		ProductID:  in.ProductID,
+		Quantity:   in.Quantity,
+		TotalCents: total,
+		Status:     "confirmed",
+		Notes:      in.Notes,
+		CreatedAt:  now.Format(time.RFC3339),
+	}
+	c.JSON(http.StatusCreated, order)
+}
+
+type orderWithIOInput struct {
+	UserID    int64 `json:"user_id"`
+	ProductID int64 `json:"product_id"`
+	Quantity  int64 `json:"quantity"`
+	DelayMS   *int  `json:"delay_ms"`
+}
+
+func (a *App) handleCreateOrderWithIO(c *gin.Context) {
+	var in orderWithIOInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if in.Quantity < 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "quantity must be >= 1"})
+		return
+	}
+	delayMs := 25
+	if in.DelayMS != nil {
+		delayMs = *in.DelayMS
+	}
+	delayMs = clampInt(delayMs, 0, 5000)
+
+	ctx := c.Request.Context()
+	tx, err := a.beginWriteTx(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer tx.Rollback()
+
+	price, stock, err := a.lockProductInTx(c, tx, in.ProductID)
+	if errors.Is(err, sql.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "product not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if stock < in.Quantity {
+		c.JSON(http.StatusConflict, gin.H{"error": "insufficient stock"})
+		return
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE products SET stock = stock - ? WHERE id = ?", in.Quantity, in.ProductID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Perform the external HTTP call while the write transaction is still open.
+	u, err := url.Parse(a.mockIOURL)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid MOCK_IO_URL"})
+		return
+	}
+	q := u.Query()
+	q.Set("delay_ms", strconv.Itoa(delayMs))
+	u.RawQuery = q.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return
+	}
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return
+	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if readErr != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": readErr.Error()})
+		return
+	}
+	if resp.StatusCode != http.StatusOK {
+		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("mock io returned status %d", resp.StatusCode)})
+		return
+	}
+	var auth struct {
+		AuthCode string `json:"auth_code"`
+	}
+	if err := json.Unmarshal(body, &auth); err != nil || auth.AuthCode == "" {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid mock io response"})
+		return
+	}
+
+	notes := "auth:" + auth.AuthCode
+	total := price * in.Quantity
+	now := time.Now().UTC()
+	query := "INSERT INTO orders (user_id, product_id, quantity, total_cents, status, notes, created_at) VALUES (?, ?, ?, ?, 'confirmed', ?, ?)"
+	id, err := insertReturningID(ctx, tx, a.driver, query,
+		in.UserID, in.ProductID, in.Quantity, total, notes, a.timeValue(now))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	order := Order{
+		ID:         id,
+		UserID:     in.UserID,
+		ProductID:  in.ProductID,
+		Quantity:   in.Quantity,
+		TotalCents: total,
+		Status:     "confirmed",
+		Notes:      notes,
+		CreatedAt:  now.Format(time.RFC3339),
+	}
+	c.JSON(http.StatusCreated, order)
+}
+
+type ReportItem struct {
+	OrderID           int64  `json:"order_id"`
+	Quantity          int64  `json:"quantity"`
+	TotalCents        int64  `json:"total_cents"`
+	Status            string `json:"status"`
+	OrderCreatedAt    string `json:"order_created_at"`
+	UserID            int64  `json:"user_id"`
+	UserName          string `json:"user_name"`
+	UserRegion        string `json:"user_region"`
+	ProductID         int64  `json:"product_id"`
+	ProductSKU        string `json:"product_sku"`
+	ProductName       string `json:"product_name"`
+	ProductPriceCents int64  `json:"product_price_cents"`
+	CategoryID        int64  `json:"category_id"`
+	CategorySlug      string `json:"category_slug"`
+	CategoryName      string `json:"category_name"`
+}
+
+func (a *App) handleOrderReport(c *gin.Context) {
+	region := c.DefaultQuery("region", "us-east")
+	categorySlug := c.DefaultQuery("category_slug", "electronics")
+	status := c.DefaultQuery("status", "confirmed")
+	limit := clampInt(parseIntDefault(c.Query("limit"), 50), 1, 200)
+	offset := parseIntDefault(c.Query("offset"), 0)
+	if offset < 0 {
+		offset = 0
+	}
+
+	query := `SELECT
+		o.id,
+		o.quantity,
+		o.total_cents,
+		o.status,
+		o.created_at,
+		u.id,
+		u.name,
+		u.region,
+		p.id,
+		p.sku,
+		p.name,
+		p.price_cents,
+		c.id,
+		c.slug,
+		c.name
+	FROM orders o
+	INNER JOIN users u ON o.user_id = u.id
+	INNER JOIN products p ON o.product_id = p.id
+	INNER JOIN categories c ON p.category_id = c.id
+	WHERE u.region = ?
+	  AND c.slug = ?
+	  AND o.status = ?
+	ORDER BY p.price_cents DESC, o.created_at DESC
+	LIMIT ? OFFSET ?`
+
+	rows, err := a.readDB().QueryContext(c.Request.Context(), a.rebind(query),
+		region, categorySlug, status, limit, offset)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	items := make([]ReportItem, 0, limit)
+	for rows.Next() {
+		var it ReportItem
+		var createdAt flexTime
+		if err := rows.Scan(
+			&it.OrderID,
+			&it.Quantity,
+			&it.TotalCents,
+			&it.Status,
+			&createdAt,
+			&it.UserID,
+			&it.UserName,
+			&it.UserRegion,
+			&it.ProductID,
+			&it.ProductSKU,
+			&it.ProductName,
+			&it.ProductPriceCents,
+			&it.CategoryID,
+			&it.CategorySlug,
+			&it.CategoryName,
+		); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		it.OrderCreatedAt = createdAt.String()
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"items":  items,
+		"count":  len(items),
+		"limit":  limit,
+		"offset": offset,
+	})
+}
+
+func (a *App) handleExportOrdersCSV(c *gin.Context) {
+	limit := clampInt(parseIntDefault(c.Query("limit"), 50000), 1, 100000)
+	query := `SELECT
+		o.id,
+		u.email,
+		u.region,
+		c.slug,
+		p.sku,
+		p.name,
+		o.quantity,
+		o.total_cents,
+		o.status,
+		o.created_at
+	FROM orders o
+	INNER JOIN users u ON o.user_id = u.id
+	INNER JOIN products p ON o.product_id = p.id
+	INNER JOIN categories c ON p.category_id = c.id
+	ORDER BY o.id ASC
+	LIMIT ?`
+
+	rows, err := a.readDB().QueryContext(c.Request.Context(), a.rebind(query), limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	c.Header("Content-Type", "text/csv; charset=utf-8")
+	c.Header("Content-Disposition", `attachment; filename="orders.csv"`)
+	c.Status(http.StatusOK)
+
+	bw := bufio.NewWriterSize(c.Writer, 64*1024)
+	cw := csv.NewWriter(bw)
+
+	_ = cw.Write([]string{
+		"order_id", "user_email", "user_region", "category_slug", "product_sku",
+		"product_name", "quantity", "total_cents", "status", "created_at",
+	})
+
+	rowCount := 0
+	for rows.Next() {
+		var (
+			orderID      int64
+			userEmail    string
+			userRegion   string
+			categorySlug string
+			productSKU   string
+			productName  string
+			quantity     int64
+			totalCents   int64
+			status       string
+			createdAt    flexTime
+		)
+		if err := rows.Scan(
+			&orderID,
+			&userEmail,
+			&userRegion,
+			&categorySlug,
+			&productSKU,
+			&productName,
+			&quantity,
+			&totalCents,
+			&status,
+			&createdAt,
+		); err != nil {
+			log.Printf("csv export scan error: %v", err)
+			return
+		}
+		if err := cw.Write([]string{
+			strconv.FormatInt(orderID, 10),
+			userEmail,
+			userRegion,
+			categorySlug,
+			productSKU,
+			productName,
+			strconv.FormatInt(quantity, 10),
+			strconv.FormatInt(totalCents, 10),
+			status,
+			createdAt.String(),
+		}); err != nil {
+			log.Printf("csv export write error: %v", err)
+			return
+		}
+		rowCount++
+		if rowCount%512 == 0 {
+			cw.Flush()
+			bw.Flush()
+			if f, ok := c.Writer.(http.Flusher); ok {
+				f.Flush()
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("csv export rows error: %v", err)
+	}
+	cw.Flush()
+	bw.Flush()
+	if f, ok := c.Writer.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (a *App) handleUpload(c *gin.Context) {
+	if c.Request.ContentLength > maxUploadBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "file too large"})
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(c.Request.Body, maxUploadBytes+1))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if len(data) > maxUploadBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "file too large"})
+		return
+	}
+
+	filename := c.GetHeader("X-Filename")
+	if filename == "" {
+		filename = "upload.bin"
+	}
+	contentType := c.GetHeader("Content-Type")
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+
+	sum := sha256.Sum256(data)
+	digest := hex.EncodeToString(sum[:])
+
+	idBytes := make([]byte, 16)
+	if _, err := rand.Read(idBytes); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	uniqueID := hex.EncodeToString(idBytes)
+
+	if err := os.MkdirAll(a.uploadDir, 0o755); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	storagePath := filepath.Join(a.uploadDir, uniqueID+".bin")
+	if err := os.WriteFile(storagePath, data, 0o644); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	now := time.Now().UTC()
+	query := a.rebind("INSERT INTO media_files (filename, content_type, size_bytes, sha256, storage_path, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+	id, err := insertReturningID(c.Request.Context(), a.writeDB(), a.driver, query,
+		filename, contentType, int64(len(data)), digest, storagePath, a.timeValue(now))
+	if err != nil {
+		_ = os.Remove(storagePath)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusCreated, gin.H{
+		"id":           id,
+		"filename":     filename,
+		"content_type": contentType,
+		"size_bytes":   len(data),
+		"sha256":       digest,
+	})
+}
+
+func (a *App) handleDeleteUpload(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	var storagePath string
+	err := a.writeDB().QueryRowContext(ctx,
+		a.rebind("SELECT storage_path FROM media_files WHERE id = ?"), id).Scan(&storagePath)
+	if errors.Is(err, sql.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "upload not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	res, err := a.writeDB().ExecContext(ctx,
+		a.rebind("DELETE FROM media_files WHERE id = ?"), id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "upload not found"})
+		return
+	}
+	if err := os.Remove(storagePath); err != nil && !os.IsNotExist(err) {
+		log.Printf("delete upload file %s: %v", storagePath, err)
+	}
+	c.Status(http.StatusNoContent)
+}
