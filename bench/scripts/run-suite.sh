@@ -56,9 +56,9 @@ snapshot_cgroup() {
 cleanup_uploads() {
   # Remove uploaded files inside the API container between runs so disk never fills
   if [ "$ORACLE_SSH" = "local" ]; then
-    k3s kubectl -n manybench exec deploy/manybench-api -- sh -c 'rm -rf /data/uploads/* 2>/dev/null || true' || true
+    k3s kubectl -n manybench exec deploy/manybench-api -- sh -c 'rm -rf /data/uploads/* 2>/dev/null || true' >/dev/null 2>&1 || true
   else
-    ssh "$ORACLE_SSH" "k3s kubectl -n manybench exec deploy/manybench-api -- sh -c 'rm -rf /data/uploads/* 2>/dev/null || true'" || true
+    ssh "$ORACLE_SSH" "k3s kubectl -n manybench exec deploy/manybench-api -- sh -c 'rm -rf /data/uploads/* 2>/dev/null || true'" >/dev/null 2>&1 || true
   fi
 }
 

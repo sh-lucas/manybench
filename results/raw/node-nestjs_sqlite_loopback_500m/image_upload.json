@@ -1,0 +1,51 @@
+{
+  "meta": {
+    "stack": "node-nestjs",
+    "db": "sqlite",
+    "net": "loopback",
+    "cpu_limit": "500m",
+    "label": "node-nestjs_sqlite_loopback_500m"
+  },
+  "load": {
+    "scenario": "image_upload",
+    "target_url": "http://10.43.0.10:8080",
+    "concurrency": 8,
+    "warmup_sec": 0,
+    "duration_sec": 12,
+    "total_reqs": 2080,
+    "success_reqs": 2080,
+    "error_reqs": 0,
+    "status_counts": {
+      "201": 2080
+    },
+    "rps": 173.33,
+    "success_rps": 173.33,
+    "bytes_read": 377243,
+    "mb_per_sec": 0.03,
+    "latency_ms_mean": 42.191,
+    "latency_ms_p50": 9.822,
+    "latency_ms_p90": 63.48,
+    "latency_ms_p95": 66.591,
+    "latency_ms_p99": 1394.701,
+    "latency_ms_max": 2069.992
+  },
+  "telemetry": {
+    "window_sec": 13.042,
+    "vm_cpu_pct": 30.97,
+    "api": {
+      "usage_usec": 2835673,
+      "user_usec": 1776029,
+      "system_usec": 1059644,
+      "avg_cores": 0.2174,
+      "cpu_usec_per_req": 1363.3,
+      "nr_periods": 100,
+      "nr_throttled": 54,
+      "throttled_pct": 54.0,
+      "throttled_usec": 2930687,
+      "mem_current_mb": 511.88,
+      "mem_peak_mb": 513.19
+    },
+    "db": null,
+    "total_cpu_usec_per_req": 1363.3
+  }
+}
