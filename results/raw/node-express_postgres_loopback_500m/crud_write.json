@@ -1,0 +1,64 @@
+{
+  "meta": {
+    "stack": "node-express",
+    "db": "postgres",
+    "net": "loopback",
+    "cpu_limit": "500m",
+    "label": "node-express_postgres_loopback_500m"
+  },
+  "load": {
+    "scenario": "crud_write",
+    "target_url": "http://10.43.0.10:8080",
+    "concurrency": 16,
+    "warmup_sec": 0,
+    "duration_sec": 12.003,
+    "total_reqs": 6893,
+    "success_reqs": 6893,
+    "error_reqs": 0,
+    "status_counts": {
+      "200": 3446,
+      "201": 3447
+    },
+    "rps": 574.27,
+    "success_rps": 574.27,
+    "bytes_read": 1567808,
+    "mb_per_sec": 0.12,
+    "latency_ms_mean": 27.828,
+    "latency_ms_p50": 21.055,
+    "latency_ms_p90": 51.336,
+    "latency_ms_p95": 61.321,
+    "latency_ms_p99": 81.1,
+    "latency_ms_max": 379.505
+  },
+  "telemetry": {
+    "window_sec": 14.103,
+    "vm_cpu_pct": 63.11,
+    "api": {
+      "usage_usec": 3798417,
+      "user_usec": 2694296,
+      "system_usec": 1104122,
+      "avg_cores": 0.2693,
+      "cpu_usec_per_req": 551.05,
+      "nr_periods": 124,
+      "nr_throttled": 3,
+      "throttled_pct": 2.42,
+      "throttled_usec": 112317,
+      "mem_current_mb": 53.05,
+      "mem_peak_mb": 55.64
+    },
+    "db": {
+      "usage_usec": 5947767,
+      "user_usec": 3264687,
+      "system_usec": 2683080,
+      "avg_cores": 0.4217,
+      "cpu_usec_per_req": 862.87,
+      "nr_periods": 124,
+      "nr_throttled": 112,
+      "throttled_pct": 90.32,
+      "throttled_usec": 4942569,
+      "mem_current_mb": 299.14,
+      "mem_peak_mb": 349.83
+    },
+    "total_cpu_usec_per_req": 1413.92
+  }
+}
