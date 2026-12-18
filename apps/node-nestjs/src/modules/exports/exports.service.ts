@@ -1,4 +1,3 @@
-import { once } from 'node:events';
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { Response } from 'express';
@@ -32,13 +31,38 @@ const BASE_EXPORT_SELECT = `
 `;
 
 const FLUSH_BATCH_SIZE = 256;
+const SQLITE_PAGE_SIZE = 2000;
 
 interface SqliteStatement {
-  iterate: (...params: unknown[]) => IterableIterator<Record<string, unknown>>;
+  all: (...params: unknown[]) => Record<string, unknown>[];
 }
 
 interface SqlitePreparable {
   prepare: (sql: string) => SqliteStatement;
+}
+
+function waitDrainOrClose(res: Response): Promise<boolean> {
+  if (res.destroyed || res.writableEnded) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    const onDrain = () => {
+      cleanup();
+      resolve(true);
+    };
+    const onClose = () => {
+      cleanup();
+      resolve(false);
+    };
+    const cleanup = () => {
+      res.off('drain', onDrain);
+      res.off('close', onClose);
+      res.off('error', onClose);
+    };
+    res.once('drain', onDrain);
+    res.once('close', onClose);
+    res.once('error', onClose);
+  });
 }
 
 function rowToCsvLine(row: Record<string, unknown>): string {
@@ -84,26 +108,46 @@ export class ExportsService {
 
   private async streamSqlite(res: Response, limit: number): Promise<void> {
     const db = getSqliteNativeConnection(this.dataSource) as unknown as SqlitePreparable;
-    const stmt = db.prepare(`${BASE_EXPORT_SELECT} LIMIT ?`);
-    let chunk = '';
-    let count = 0;
+    const stmt = db.prepare(`
+      SELECT
+        o.id AS order_id,
+        u.email AS user_email,
+        u.region AS user_region,
+        c.slug AS category_slug,
+        p.sku AS product_sku,
+        p.name AS product_name,
+        o.quantity AS quantity,
+        o.total_cents AS total_cents,
+        o.status AS status,
+        o.created_at AS created_at
+      FROM orders o
+      INNER JOIN users u ON o.user_id = u.id
+      INNER JOIN products p ON o.product_id = p.id
+      INNER JOIN categories c ON p.category_id = c.id
+      WHERE o.id > ?
+      ORDER BY o.id ASC
+      LIMIT ?
+    `);
 
-    for (const row of stmt.iterate(limit)) {
-      if (res.destroyed) return;
-      chunk += rowToCsvLine(row);
-      count += 1;
-      if (count >= FLUSH_BATCH_SIZE) {
-        if (!res.write(chunk)) {
-          await once(res, 'drain');
-        }
-        chunk = '';
-        count = 0;
+    let lastId = 0;
+    let remaining = limit;
+    while (remaining > 0 && !res.destroyed && !res.writableEnded) {
+      const pageLimit = Math.min(SQLITE_PAGE_SIZE, remaining);
+      const rows = stmt.all(lastId, pageLimit);
+      if (rows.length === 0) break;
+
+      let chunk = '';
+      for (const row of rows) {
+        chunk += rowToCsvLine(row);
+        lastId = Number(row.order_id);
       }
-    }
-    if (chunk.length > 0 && !res.destroyed) {
+      remaining -= rows.length;
+
       if (!res.write(chunk)) {
-        await once(res, 'drain');
+        const ok = await waitDrainOrClose(res);
+        if (!ok) return;
       }
+      if (rows.length < pageLimit) break;
     }
   }
 
@@ -121,7 +165,7 @@ export class ExportsService {
       let count = 0;
 
       for await (const rawRow of stream) {
-        if (res.destroyed) {
+        if (res.destroyed || res.writableEnded) {
           stream.destroy();
           return;
         }
@@ -129,15 +173,19 @@ export class ExportsService {
         count += 1;
         if (count >= FLUSH_BATCH_SIZE) {
           if (!res.write(chunk)) {
-            await once(res, 'drain');
+            const ok = await waitDrainOrClose(res);
+            if (!ok) {
+              stream.destroy();
+              return;
+            }
           }
           chunk = '';
           count = 0;
         }
       }
-      if (chunk.length > 0 && !res.destroyed) {
+      if (chunk.length > 0 && !res.destroyed && !res.writableEnded) {
         if (!res.write(chunk)) {
-          await once(res, 'drain');
+          await waitDrainOrClose(res);
         }
       }
     } finally {
