@@ -109,7 +109,7 @@ for sc in $SCENARIOS; do
 
   # Snapshot BEFORE
   snapshot_cgroup "app=manybench-api" "$TMP_API_B"
-  if [ "$DB_DRIVER" = "postgres" ] || [ "$DB_DRIVER" = "mysql" ]; then
+  if [ "$DB_DRIVER" = "postgres" ] || [ "$DB_DRIVER" = "mysql" ] || [ "$DB_DRIVER" = "mongodb" ]; then
     snapshot_cgroup "app=${DB_DRIVER}" "$TMP_DB_B"
   fi
 
@@ -122,7 +122,7 @@ for sc in $SCENARIOS; do
 
   # Snapshot AFTER
   snapshot_cgroup "app=manybench-api" "$TMP_API_A"
-  if [ "$DB_DRIVER" = "postgres" ] || [ "$DB_DRIVER" = "mysql" ]; then
+  if [ "$DB_DRIVER" = "postgres" ] || [ "$DB_DRIVER" = "mysql" ] || [ "$DB_DRIVER" = "mongodb" ]; then
     snapshot_cgroup "app=${DB_DRIVER}" "$TMP_DB_A"
     DB_B_ARG="$TMP_DB_B"
     DB_A_ARG="$TMP_DB_A"

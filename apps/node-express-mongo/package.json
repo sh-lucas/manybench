@@ -1,0 +1,24 @@
+{
+  "name": "manybench-node-express-mongo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ManyBench bonus benchmark API implemented with Node.js 24, Express 5, TypeScript and MongoDB 8",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "seed": "node dist/seed.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "mongodb": "^6.0.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.2"
+  }
+}

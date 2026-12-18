@@ -58,6 +58,10 @@ jobs:
             context: apps/java-spring
             dockerfile: apps/java-spring/Dockerfile
             path_check: apps/java-spring/Dockerfile
+          - name: node-express-mongo
+            context: apps/node-express-mongo
+            dockerfile: apps/node-express-mongo/Dockerfile
+            path_check: apps/node-express-mongo/Dockerfile
 
     steps:
       - name: Checkout

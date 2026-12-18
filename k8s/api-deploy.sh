@@ -40,6 +40,10 @@ EOF
     DATABASE_URL="mysql://manybench:manybench@mysql.manybench.svc.cluster.local:3306/manybench"
     INIT_CONTAINERS=""
     ;;
+  mongodb)
+    DATABASE_URL="mongodb://mongodb.manybench.svc.cluster.local:27017/manybench"
+    INIT_CONTAINERS=""
+    ;;
   *)
     echo "Unsupported DB_DRIVER: $DB_DRIVER" >&2
     exit 1
