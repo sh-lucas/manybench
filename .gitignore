@@ -1,0 +1,27 @@
+# Ignore local notes, secrets, and build artifacts
+TODO.md
+.me/
+.env
+.env.*
+!.env.example
+kubeconfig*
+*.sops.yaml
+.DS_Store
+
+# Build & runtime outputs
+node_modules/
+dist/
+target/
+bin/
+data/
+tmp/
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.pid
+.mvn/wrapper/maven-wrapper.jar
+apps/*/target/
+apps/*/node_modules/
+apps/*/dist/
+bench/bin/
