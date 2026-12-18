@@ -1,0 +1,219 @@
+use chrono::{DateTime, NaiveDateTime, Utc};
+use poem::{
+    handler,
+    web::{Data, Json, Query},
+};
+use serde::Deserialize;
+use sqlx::{Row, mysql::MySqlRow, postgres::PgRow, sqlite::SqliteRow};
+
+use crate::{
+    db::{AppState, DbPool},
+    models::{AppError, OrderReportItem, OrderReportResponse, format_utc},
+};
+
+#[derive(Debug, Deserialize)]
+pub struct ReportQuery {
+    pub region: Option<String>,
+    pub category_slug: Option<String>,
+    pub status: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+fn item_from_sqlite(row: &SqliteRow) -> OrderReportItem {
+    OrderReportItem {
+        order_id: row.get("order_id"),
+        quantity: row.get("quantity"),
+        total_cents: row.get("total_cents"),
+        status: row.get("status"),
+        order_created_at: row.get("order_created_at"),
+        user_id: row.get("user_id"),
+        user_name: row.get("user_name"),
+        user_region: row.get("user_region"),
+        product_id: row.get("product_id"),
+        product_sku: row.get("product_sku"),
+        product_name: row.get("product_name"),
+        product_price_cents: row.get("product_price_cents"),
+        category_id: row.get("category_id"),
+        category_slug: row.get("category_slug"),
+        category_name: row.get("category_name"),
+    }
+}
+
+fn item_from_pg(row: &PgRow) -> OrderReportItem {
+    let created_at: DateTime<Utc> = row.get("order_created_at");
+    OrderReportItem {
+        order_id: row.get("order_id"),
+        quantity: row.get("quantity"),
+        total_cents: row.get("total_cents"),
+        status: row.get("status"),
+        order_created_at: format_utc(created_at),
+        user_id: row.get("user_id"),
+        user_name: row.get("user_name"),
+        user_region: row.get("user_region"),
+        product_id: row.get("product_id"),
+        product_sku: row.get("product_sku"),
+        product_name: row.get("product_name"),
+        product_price_cents: row.get("product_price_cents"),
+        category_id: row.get("category_id"),
+        category_slug: row.get("category_slug"),
+        category_name: row.get("category_name"),
+    }
+}
+
+fn item_from_mysql(row: &MySqlRow) -> OrderReportItem {
+    let created_at: NaiveDateTime = row.get("order_created_at");
+    OrderReportItem {
+        order_id: row.get("order_id"),
+        quantity: row.get("quantity"),
+        total_cents: row.get("total_cents"),
+        status: row.get("status"),
+        order_created_at: format_utc(created_at.and_utc()),
+        user_id: row.get("user_id"),
+        user_name: row.get("user_name"),
+        user_region: row.get("user_region"),
+        product_id: row.get("product_id"),
+        product_sku: row.get("product_sku"),
+        product_name: row.get("product_name"),
+        product_price_cents: row.get("product_price_cents"),
+        category_id: row.get("category_id"),
+        category_slug: row.get("category_slug"),
+        category_name: row.get("category_name"),
+    }
+}
+
+#[handler]
+pub async fn orders_report(
+    Data(state): Data<&AppState>,
+    Query(query): Query<ReportQuery>,
+) -> Result<Json<OrderReportResponse>, AppError> {
+    let region = query.region.unwrap_or_else(|| "us-east".to_string());
+    let category_slug = query
+        .category_slug
+        .unwrap_or_else(|| "electronics".to_string());
+    let status = query.status.unwrap_or_else(|| "confirmed".to_string());
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let offset = query.offset.unwrap_or(0).max(0);
+
+    let items: Vec<OrderReportItem> = match &state.db {
+        DbPool::Sqlite { read, .. } => {
+            let rows = sqlx::query(
+                "SELECT \
+                    o.id AS order_id, \
+                    o.quantity, \
+                    o.total_cents, \
+                    o.status, \
+                    o.created_at AS order_created_at, \
+                    u.id AS user_id, \
+                    u.name AS user_name, \
+                    u.region AS user_region, \
+                    p.id AS product_id, \
+                    p.sku AS product_sku, \
+                    p.name AS product_name, \
+                    p.price_cents AS product_price_cents, \
+                    c.id AS category_id, \
+                    c.slug AS category_slug, \
+                    c.name AS category_name \
+                 FROM orders o \
+                 INNER JOIN users u ON o.user_id = u.id \
+                 INNER JOIN products p ON o.product_id = p.id \
+                 INNER JOIN categories c ON p.category_id = c.id \
+                 WHERE u.region = ? \
+                   AND c.slug = ? \
+                   AND o.status = ? \
+                 ORDER BY p.price_cents DESC, o.created_at DESC \
+                 LIMIT ? OFFSET ?",
+            )
+            .bind(&region)
+            .bind(&category_slug)
+            .bind(&status)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(read)
+            .await?;
+            rows.iter().map(item_from_sqlite).collect()
+        }
+        DbPool::Postgres(pool) => {
+            let rows = sqlx::query(
+                "SELECT \
+                    o.id AS order_id, \
+                    o.quantity, \
+                    o.total_cents, \
+                    o.status, \
+                    o.created_at AS order_created_at, \
+                    u.id AS user_id, \
+                    u.name AS user_name, \
+                    u.region AS user_region, \
+                    p.id AS product_id, \
+                    p.sku AS product_sku, \
+                    p.name AS product_name, \
+                    p.price_cents AS product_price_cents, \
+                    c.id AS category_id, \
+                    c.slug AS category_slug, \
+                    c.name AS category_name \
+                 FROM orders o \
+                 INNER JOIN users u ON o.user_id = u.id \
+                 INNER JOIN products p ON o.product_id = p.id \
+                 INNER JOIN categories c ON p.category_id = c.id \
+                 WHERE u.region = $1 \
+                   AND c.slug = $2 \
+                   AND o.status = $3 \
+                 ORDER BY p.price_cents DESC, o.created_at DESC \
+                 LIMIT $4 OFFSET $5",
+            )
+            .bind(&region)
+            .bind(&category_slug)
+            .bind(&status)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(pool)
+            .await?;
+            rows.iter().map(item_from_pg).collect()
+        }
+        DbPool::MySql(pool) => {
+            let rows = sqlx::query(
+                "SELECT \
+                    o.id AS order_id, \
+                    o.quantity, \
+                    o.total_cents, \
+                    o.status, \
+                    o.created_at AS order_created_at, \
+                    u.id AS user_id, \
+                    u.name AS user_name, \
+                    u.region AS user_region, \
+                    p.id AS product_id, \
+                    p.sku AS product_sku, \
+                    p.name AS product_name, \
+                    p.price_cents AS product_price_cents, \
+                    c.id AS category_id, \
+                    c.slug AS category_slug, \
+                    c.name AS category_name \
+                 FROM orders o \
+                 INNER JOIN users u ON o.user_id = u.id \
+                 INNER JOIN products p ON o.product_id = p.id \
+                 INNER JOIN categories c ON p.category_id = c.id \
+                 WHERE u.region = ? \
+                   AND c.slug = ? \
+                   AND o.status = ? \
+                 ORDER BY p.price_cents DESC, o.created_at DESC \
+                 LIMIT ? OFFSET ?",
+            )
+            .bind(&region)
+            .bind(&category_slug)
+            .bind(&status)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(pool)
+            .await?;
+            rows.iter().map(item_from_mysql).collect()
+        }
+    };
+
+    let count = items.len();
+    Ok(Json(OrderReportResponse {
+        items,
+        count,
+        limit,
+        offset,
+    }))
+}
