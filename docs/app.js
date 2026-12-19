@@ -2,10 +2,7 @@
   "use strict";
 
   const DATA = window.MANYBENCH_DATA;
-  if (!DATA) {
-    console.error("MANYBENCH_DATA não encontrado.");
-    return;
-  }
+  if (!DATA) return;
 
   const RUNS = DATA.runs;
   const SCENARIOS = DATA.scenarios;
@@ -16,42 +13,37 @@
   const SCENARIO_MAP = Object.fromEntries(SCENARIOS.map((s) => [s.id, s]));
   const DB_MAP = Object.fromEntries(DBS.map((d) => [d.id, d]));
   const STACK_MAP = Object.fromEntries(STACKS.map((s) => [s.id, s]));
-  const NET_MAP = Object.fromEntries(NETWORKS.map((n) => [n.id, n]));
 
   const METRIC_META = {
-    rps: { label: "Vazão (RPS)", unit: "RPS", fmt: (v) => fmtNum(v, v >= 100 ? 0 : v >= 10 ? 1 : 2) },
-    p50_ms: { label: "Latência p50 (ms)", unit: "ms", fmt: (v) => fmtNum(v, v >= 100 ? 0 : 1) + " ms" },
-    p95_ms: { label: "Latência p95 (ms)", unit: "ms", fmt: (v) => fmtNum(v, v >= 100 ? 0 : 1) + " ms" },
-    p99_ms: { label: "Latência p99 (ms)", unit: "ms", fmt: (v) => fmtNum(v, v >= 100 ? 0 : 1) + " ms" },
-    total_cpu_us_per_req: { label: "CPU total (µs/req)", unit: "µs", fmt: (v) => fmtCpuUs(v) },
-    api_cores: { label: "CPU API (cores)", unit: "cores", fmt: (v) => fmtNum(v, 3) },
-    db_cores: { label: "CPU DB (cores)", unit: "cores", fmt: (v) => fmtNum(v, 3) },
-    api_mem_cur_mb: { label: "RAM API atual (MB)", unit: "MB", fmt: (v) => fmtNum(v, 1) + " MB" },
-    api_mem_peak_mb: { label: "RAM API pico (MB)", unit: "MB", fmt: (v) => fmtNum(v, 1) + " MB" },
-    db_mem_cur_mb: { label: "RAM DB atual (MB)", unit: "MB", fmt: (v) => fmtNum(v, 0) + " MB" },
-    mb_per_sec: { label: "Transferência (MB/s)", unit: "MB/s", fmt: (v) => fmtNum(v, 2) + " MB/s" },
-    api_throttled_pct: { label: "Throttling API (%)", unit: "%", fmt: (v) => fmtNum(v, 1) + "%" },
-    vm_cpu_pct: { label: "CPU da VM (%)", unit: "%", fmt: (v) => fmtNum(v, 1) + "%" },
+    rps: { label: "RPS", fmt: (v) => fmtNum(v, v >= 100 ? 0 : v >= 10 ? 1 : 2) },
+    p50_ms: { label: "p50 (ms)", fmt: (v) => fmtNum(v, v >= 100 ? 0 : 1) + " ms" },
+    p95_ms: { label: "p95 (ms)", fmt: (v) => fmtNum(v, v >= 100 ? 0 : 1) + " ms" },
+    p99_ms: { label: "p99 (ms)", fmt: (v) => fmtNum(v, v >= 100 ? 0 : 1) + " ms" },
+    total_cpu_us_per_req: { label: "CPU (µs/req)", fmt: (v) => fmtCpuUs(v) },
+    api_cores: { label: "API cores", fmt: (v) => fmtNum(v, 3) },
+    db_cores: { label: "DB cores", fmt: (v) => fmtNum(v, 3) },
+    api_mem_cur_mb: { label: "RAM API (MB)", fmt: (v) => fmtNum(v, 1) + " MB" },
+    api_mem_peak_mb: { label: "RAM API pico", fmt: (v) => fmtNum(v, 1) + " MB" },
+    db_mem_cur_mb: { label: "RAM DB (MB)", fmt: (v) => fmtNum(v, 0) + " MB" },
+    mb_per_sec: { label: "MB/s", fmt: (v) => fmtNum(v, 2) + " MB/s" },
+    api_throttled_pct: { label: "Throttling (%)", fmt: (v) => fmtNum(v, 1) + "%" },
+    vm_cpu_pct: { label: "VM CPU (%)", fmt: (v) => fmtNum(v, 1) + "%" },
   };
 
   const FLAG_LABELS = {
-    timeout_zero_reqs: { text: "timeout (>20s)", danger: true, desc: "Nenhuma requisição concluiu na janela de 20s; loadgen registrou 0 erros por cancelamento de contexto." },
-    cdn_cached: { text: "cache CDN", danger: false, desc: "Cloudflare Edge fez cache automático da rota .csv (sem Cache-Control: no-store); não mede a origem." },
-    jvm_cold: { text: "JVM fria", danger: false, desc: "Medição antes do compilador C2 JIT aquecer sob 0.5 vCPU (vazão 3×–5,4× menor que em regime quente)." },
-    no_acid_tx: { text: "sem ACID", danger: true, desc: "MongoDB rodou em modo standalone (sem Replica Set): usou compensação manual em vez de transação ACID multi-documento." },
-    window_diluted: { text: "janela +25%", danger: false, desc: "Janela cgroup (window_sec) ficou >25% maior que duration_sec devido ao overhead SSH, diluindo avg_cores e vm_cpu_pct." },
-    page_cache_mem_peak: { text: "peak=page cache", danger: false, desc: "memory.peak acumulou page cache de uploads até o limite do container; use mem_current_mb para RAM real." },
-    fts_state_drift: { text: "drift FTS", danger: false, desc: "crud_write anterior sobrescreveu produtos na mesma instância do Postgres, reduzindo matches e acelerando FTS artificialmente." },
-    fts_anomaly: { text: "anomalia FTS", danger: false, desc: "Queda de -34,7% vs go-stdlib com SQL e driver idênticos; marcado para reteste em banco limpo." },
+    timeout_zero_reqs: { text: "timeout", danger: true, desc: "0 requisições concluídas em 20s." },
+    cdn_cached: { text: "cache CDN", danger: false, desc: "Cloudflare cacheou .csv na borda." },
+    jvm_cold: { text: "JVM fria", danger: false, desc: "Medido antes do C2 JIT aquecer." },
+    no_acid_tx: { text: "sem ACID", danger: true, desc: "Mongo standalone sem Replica Set." },
+    window_diluted: { text: "janela +25%", danger: false, desc: "window_sec inflado por SSH." },
+    page_cache_mem_peak: { text: "peak=cache", danger: false, desc: "memory.peak retém page cache de upload." },
+    fts_state_drift: { text: "drift FTS", danger: false, desc: "crud_write anterior alterou a tabela products." },
+    fts_anomaly: { text: "retestar FTS", danger: false, desc: "Queda de 34,7% vs go-stdlib com SQL idêntico." },
   };
 
-  // ---------- Helpers ----------
   function fmtNum(v, dec = 1) {
     if (v === null || v === undefined || Number.isNaN(v)) return "N/A";
-    return Number(v).toLocaleString("pt-BR", {
-      minimumFractionDigits: dec,
-      maximumFractionDigits: dec,
-    });
+    return Number(v).toLocaleString("pt-BR", { minimumFractionDigits: dec, maximumFractionDigits: dec });
   }
 
   function fmtInt(v) {
@@ -80,14 +72,14 @@
 
   function shortConfigName(r) {
     const st = STACK_MAP[r.stack]?.short || r.stack;
-    const db = DB_MAP[r.db]?.name.replace(" (WAL)", "").replace(" (Bônus)", "") || r.db;
-    const extras = [];
-    if (r.cpu_limit === "1000m") extras.push("1000m");
-    if (r.net === "loopback-tls") extras.push("TLS");
-    if (r.net === "tailscale") extras.push("Tailscale");
-    if (r.net === "wan-cf") extras.push("WAN-CF");
-    if (r.stack === "java-spring") extras.push(r.warm ? "warm" : "frio");
-    return `${st} · ${db}${extras.length ? " (" + extras.join(", ") + ")" : ""}`;
+    const db = DB_MAP[r.db]?.name.replace(" (WAL)", "") || r.db;
+    const tags = [];
+    if (r.cpu_limit === "1000m") tags.push("1000m");
+    if (r.net === "loopback-tls") tags.push("TLS");
+    if (r.net === "tailscale") tags.push("Tailscale");
+    if (r.net === "wan-cf") tags.push("WAN-CF");
+    if (r.stack === "java-spring") tags.push(r.warm ? "warm" : "frio");
+    return `${st} · ${db}${tags.length ? " (" + tags.join(", ") + ")" : ""}`;
   }
 
   function niceMax(val) {
@@ -109,7 +101,7 @@
     return nice * base;
   }
 
-  // ---------- Tooltip ----------
+  // Tooltip
   const tooltipEl = document.getElementById("chart-tooltip");
   function showTooltip(evt, html) {
     if (!tooltipEl) return;
@@ -127,11 +119,10 @@
   function hideTooltip() {
     if (tooltipEl) tooltipEl.hidden = true;
   }
-
-  function bindTooltips(svgEl, itemsByKey) {
+  function bindTooltips(svgEl, map) {
+    if (!svgEl) return;
     svgEl.querySelectorAll("[data-tt]").forEach((el) => {
-      const key = el.getAttribute("data-tt");
-      const html = itemsByKey[key];
+      const html = map[el.getAttribute("data-tt")];
       if (!html) return;
       el.addEventListener("mouseenter", (e) => showTooltip(e, html));
       el.addEventListener("mousemove", (e) => showTooltip(e, html));
@@ -139,132 +130,102 @@
     });
   }
 
-  // ---------- SVG Chart Primitives ----------
-  // 1. Horizontal bar chart with optional animated 2nd axis on top
-  function buildHorizontalDualAxisSVG({
-    items, // [{ id, label, sublabel, v1, v2, color, flagText, ttHtml }]
-    m1Label,
-    m1Fmt,
-    m2Label = null,
-    m2Fmt = null,
-    width = 920,
-    rowHeight = 32,
-  }) {
-    if (!items.length) {
-      return { svg: `<p class="muted" style="padding:18px 0">Nenhum dado para os filtros selecionados.</p>`, tooltips: {} };
-    }
-    const has2 = Boolean(m2Label && items.some((it) => it.v2 !== null && it.v2 !== undefined && !Number.isNaN(it.v2)));
-    const padL = 225;
+  function runTooltipHtml(r, extra = []) {
+    const rows = [
+      ["RPS", r.total_reqs === 0 ? "0 (timeout)" : fmtNum(r.rps, r.rps >= 100 ? 1 : 2)],
+      ["p50 / p99", r.total_reqs === 0 ? "timeout" : `${fmtNum(r.p50_ms, 1)} / ${fmtNum(r.p99_ms, 1)} ms`],
+      ["CPU/req", r.total_cpu_us_per_req == null ? "N/A" : fmtCpuUs(r.total_cpu_us_per_req)],
+      ["Cores API / DB", `${fmtNum(r.api_cores, 3)} / ${fmtNum(r.db_cores, 3)}`],
+      ["RAM API", `${fmtNum(r.api_mem_cur_mb, 1)} MB`],
+      ...(r.db_mem_cur_mb > 0 ? [["RAM DB", `${fmtNum(r.db_mem_cur_mb, 0)} MB`]] : []),
+      ...extra,
+    ];
+    const flagStr = r.flags.length ? `<div style="margin-top:4px;color:var(--warn);font-size:11px">${r.flags.map((f) => FLAG_LABELS[f]?.text || f).join(" · ")}</div>` : "";
+    return `<div class="tt-title">${escHtml(shortConfigName(r))}</div>${rows.map(([k, v]) => `<div class="tt-row"><span>${escHtml(k)}</span><strong>${escHtml(v)}</strong></div>`).join("")}${flagStr}`;
+  }
+
+  // ---------- SVG Charts ----------
+  function buildHorizontalDualAxisSVG({ items, m1Label, m1Fmt, m2Label = null, m2Fmt = null, width = 940, rowHeight = 29 }) {
+    if (!items.length) return { svg: `<p class="muted">Sem dados para esse filtro.</p>`, tooltips: {} };
+    const has2 = Boolean(m2Label && items.some((it) => it.v2 != null && !Number.isNaN(it.v2)));
+    const padL = 220;
     const padR = 96;
-    const padT = has2 ? 48 : 22;
-    const padB = 34;
+    const padT = has2 ? 44 : 16;
+    const padB = 30;
     const chartW = width - padL - padR;
     const chartH = items.length * rowHeight;
     const height = padT + chartH + padB;
 
     const max1 = niceMax(Math.max(...items.map((d) => Math.max(0, d.v1 || 0)), 0.1));
     const max2 = has2 ? niceMax(Math.max(...items.map((d) => (d.v2 != null ? Math.max(0, d.v2) : 0)), 0.1)) : 1;
-
     const x1 = (v) => padL + (Math.max(0, v || 0) / max1) * chartW;
     const x2 = (v) => padL + (Math.max(0, v || 0) / max2) * chartW;
 
-    const ticks = 4;
-    let gridLines = "";
-    let bottomTicks = "";
-    let topAxis = "";
-
-    for (let i = 0; i <= ticks; i++) {
-      const ratio = i / ticks;
-      const gx = padL + ratio * chartW;
-      gridLines += `<line class="svg-grid" x1="${gx}" y1="${padT}" x2="${gx}" y2="${padT + chartH}" />`;
-      bottomTicks += `<text class="svg-tick" x="${gx}" y="${padT + chartH + 17}" text-anchor="middle">${escHtml(m1Fmt(max1 * ratio))}</text>`;
+    let grid = "", bottomTicks = "", topAxis = "";
+    for (let i = 0; i <= 4; i++) {
+      const r = i / 4;
+      const gx = padL + r * chartW;
+      grid += `<line class="svg-grid" x1="${gx}" y1="${padT}" x2="${gx}" y2="${padT + chartH}" />`;
+      bottomTicks += `<text class="svg-tick" x="${gx}" y="${padT + chartH + 15}" text-anchor="middle">${escHtml(m1Fmt(max1 * r))}</text>`;
       if (has2) {
-        topAxis += `<text class="svg-tick" x="${gx}" y="${padT - 10}" text-anchor="middle" style="fill:var(--axis2)">${escHtml(m2Fmt(max2 * ratio))}</text>`;
+        topAxis += `<text class="svg-tick" x="${gx}" y="${padT - 8}" text-anchor="middle" style="fill:var(--axis2)">${escHtml(m2Fmt(max2 * r))}</text>`;
       }
     }
-
     if (has2) {
       topAxis = `<g class="svg-axis2-group">
-        <line x1="${padL}" y1="${padT - 1}" x2="${padL + chartW}" y2="${padT - 1}" stroke="var(--axis2)" stroke-opacity="0.55" stroke-width="1" />
-        <text x="${padL + chartW}" y="14" text-anchor="end" style="fill:var(--axis2);font-size:11px;font-weight:600">Eixo 2: ${escHtml(m2Label)}</text>
+        <line x1="${padL}" y1="${padT - 1}" x2="${padL + chartW}" y2="${padT - 1}" stroke="var(--axis2)" stroke-opacity="0.45" />
+        <text x="${padL + chartW}" y="12" text-anchor="end" style="fill:var(--axis2);font-size:10.5px;font-weight:500">${escHtml(m2Label)}</text>
         ${topAxis}
       </g>`;
     }
 
     let bars = "";
-    const linePts = [];
+    const pts = [];
     const tooltips = {};
-
-    items.forEach((it, idx) => {
-      const cy = padT + idx * rowHeight + rowHeight / 2;
-      const barH = Math.max(14, rowHeight - 13);
-      const by = cy - barH / 2;
+    items.forEach((it, i) => {
+      const cy = padT + i * rowHeight + rowHeight / 2;
+      const bh = Math.max(13, rowHeight - 12);
+      const by = cy - bh / 2;
       const bw = Math.max(it.v1 > 0 ? 2 : 0, x1(it.v1) - padL);
-      const ttKey = `h_${idx}`;
-      tooltips[ttKey] = it.ttHtml;
+      const key = `h_${i}`;
+      tooltips[key] = it.ttHtml;
 
-      bars += `<g data-tt="${ttKey}">
-        <rect x="${padL}" y="${by}" width="${chartW}" height="${barH}" fill="transparent" />
-        <text class="svg-label" x="${padL - 10}" y="${cy + 4}" text-anchor="end">${escHtml(it.label)}</text>
-        <rect class="svg-bar" x="${padL}" y="${by}" width="${bw.toFixed(1)}" height="${barH}" rx="3" fill="${it.color}" fill-opacity="0.88" />
-        <text class="svg-tick" x="${(padL + bw + 7).toFixed(1)}" y="${cy + 4}" style="fill:var(--text)">${escHtml(it.v1Display ?? m1Fmt(it.v1))}${it.flagText ? " " + escHtml(it.flagText) : ""}</text>
+      bars += `<g data-tt="${key}">
+        <rect x="${padL}" y="${by}" width="${chartW}" height="${bh}" fill="transparent" />
+        <text class="svg-label" x="${padL - 10}" y="${cy + 3.5}" text-anchor="end">${escHtml(it.label)}</text>
+        <rect class="svg-bar" x="${padL}" y="${by}" width="${bw.toFixed(1)}" height="${bh}" rx="2.5" fill="${it.color}" fill-opacity="0.88" />
+        <text class="svg-tick" x="${(padL + bw + 7).toFixed(1)}" y="${cy + 3.5}" style="fill:var(--text)">${escHtml(it.v1Display ?? m1Fmt(it.v1))}${it.flagText ? " " + escHtml(it.flagText) : ""}</text>
       </g>`;
-
-      if (has2 && it.v2 !== null && it.v2 !== undefined && !Number.isNaN(it.v2)) {
-        const px = x2(it.v2);
-        linePts.push({ x: px, y: cy, ttKey, val: it.v2 });
-      }
+      if (has2 && it.v2 != null && !Number.isNaN(it.v2)) pts.push({ x: x2(it.v2), y: cy, key });
     });
 
-    let axis2Overlay = "";
-    if (has2 && linePts.length) {
-      const dPath = linePts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-      const dots = linePts
-        .map(
-          (p) =>
-            `<circle class="svg-dot" data-tt="${p.ttKey}" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.5" fill="var(--axis2)" stroke="var(--surface)" stroke-width="1.8" />`
-        )
-        .join("");
-      axis2Overlay = `<g class="svg-axis2-group">
-        <path d="${dPath}" fill="none" stroke="var(--axis2)" stroke-width="1.6" stroke-opacity="0.7" />
-        ${dots}
+    let overlay = "";
+    if (has2 && pts.length) {
+      const dPath = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+      overlay = `<g class="svg-axis2-group">
+        <path d="${dPath}" fill="none" stroke="var(--axis2)" stroke-width="1.5" stroke-opacity="0.65" />
+        ${pts.map((p) => `<circle class="svg-dot" data-tt="${p.key}" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="var(--axis2)" stroke="var(--surface)" stroke-width="1.5" />`).join("")}
       </g>`;
     }
 
     const svg = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escHtml(m1Label)}">
-      ${gridLines}
+      ${grid}
       <line class="svg-axis-line" x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" />
       <line class="svg-axis-line" x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" />
-      ${topAxis}
-      ${bars}
-      ${axis2Overlay}
-      ${bottomTicks}
-      <text class="svg-sublabel" x="${padL + chartW}" y="${height - 3}" text-anchor="end">${escHtml(m1Label)}</text>
+      ${topAxis}${bars}${overlay}${bottomTicks}
+      <text class="svg-sublabel" x="${padL + chartW}" y="${height - 2}" text-anchor="end">${escHtml(m1Label)}</text>
     </svg>`;
-
     return { svg, tooltips };
   }
 
-  // 2. Vertical grouped bar chart with optional animated right Y-axis
-  function buildGroupedDualAxisSVG({
-    groups, // [{ label, sublabel, bars: [{ series, value, color, display, v2, ttHtml }] }]
-    seriesLegend, // [{ name, color }]
-    y1Label,
-    y1Fmt,
-    y2Label = null,
-    y2Fmt = null,
-    width = 680,
-    height = 300,
-  }) {
-    if (!groups.length) {
-      return { svg: `<p class="muted" style="padding:18px 0">Sem dados.</p>`, tooltips: {} };
-    }
+  function buildGroupedDualAxisSVG({ groups, seriesLegend, y1Label, y1Fmt, y2Label = null, y2Fmt = null, width = 620, height = 275 }) {
+    if (!groups.length) return { svg: `<p class="muted">Sem dados.</p>`, tooltips: {} };
     const allBars = groups.flatMap((g) => g.bars);
-    const has2 = Boolean(y2Label && allBars.some((b) => b.v2 !== null && b.v2 !== undefined && !Number.isNaN(b.v2)));
-    const padL = 62;
-    const padR = has2 ? 72 : 20;
-    const padT = 56;
-    const padB = 54;
+    const has2 = Boolean(y2Label && allBars.some((b) => b.v2 != null && !Number.isNaN(b.v2)));
+    const padL = 56;
+    const padR = has2 ? 64 : 16;
+    const padT = 50;
+    const padB = 46;
     const chartW = width - padL - padR;
     const chartH = height - padT - padB;
 
@@ -274,31 +235,22 @@
     const max2 = vals2.length ? niceMax(Math.max(...vals2.map((v) => Math.abs(v)), 0.1)) : 1;
 
     const y1 = (v) => padT + chartH - (Math.max(0, v || 0) / max1) * chartH;
-    const y2 = (v) => {
-      const span = max2 - min2 || 1;
-      return padT + chartH - ((v - min2) / span) * chartH;
-    };
+    const y2 = (v) => padT + chartH - ((v - min2) / (max2 - min2 || 1)) * chartH;
 
-    const ticks = 4;
-    let grid = "";
-    let leftTicks = "";
-    let rightAxis = "";
-
-    for (let i = 0; i <= ticks; i++) {
-      const r = i / ticks;
+    let grid = "", leftTicks = "", rightAxis = "";
+    for (let i = 0; i <= 4; i++) {
+      const r = i / 4;
       const gy = padT + chartH - r * chartH;
       grid += `<line class="svg-grid" x1="${padL}" y1="${gy}" x2="${padL + chartW}" y2="${gy}" />`;
-      leftTicks += `<text class="svg-tick" x="${padL - 8}" y="${gy + 4}" text-anchor="end">${escHtml(y1Fmt(max1 * r))}</text>`;
+      leftTicks += `<text class="svg-tick" x="${padL - 8}" y="${gy + 3.5}" text-anchor="end">${escHtml(y1Fmt(max1 * r))}</text>`;
       if (has2) {
-        const v2Tick = min2 + (max2 - min2) * r;
-        rightAxis += `<text class="svg-tick" x="${padL + chartW + 8}" y="${gy + 4}" text-anchor="start" style="fill:var(--axis2)">${escHtml(y2Fmt(v2Tick))}</text>`;
+        rightAxis += `<text class="svg-tick" x="${padL + chartW + 7}" y="${gy + 3.5}" style="fill:var(--axis2)">${escHtml(y2Fmt(min2 + (max2 - min2) * r))}</text>`;
       }
     }
-
     if (has2) {
       rightAxis = `<g class="svg-axis2-group">
-        <line x1="${padL + chartW}" y1="${padT}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--axis2)" stroke-opacity="0.55" />
-        <text x="${padL + chartW}" y="${padT - 12}" text-anchor="end" style="fill:var(--axis2);font-size:11px;font-weight:600">${escHtml(y2Label)}</text>
+        <line x1="${padL + chartW}" y1="${padT}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--axis2)" stroke-opacity="0.45" />
+        <text x="${padL + chartW}" y="${padT - 10}" text-anchor="end" style="fill:var(--axis2);font-size:10.5px;font-weight:500">${escHtml(y2Label)}</text>
         ${rightAxis}
       </g>`;
     }
@@ -306,155 +258,104 @@
     let legendSvg = "";
     let lx = padL;
     seriesLegend.forEach((s) => {
-      legendSvg += `<rect x="${lx}" y="6" width="10" height="10" rx="2" fill="${s.color}" />
-        <text x="${lx + 14}" y="15" class="svg-sublabel" style="fill:var(--text-muted)">${escHtml(s.name)}</text>`;
-      lx += 14 + s.name.length * 6.4 + 14;
+      legendSvg += `<rect x="${lx}" y="5" width="9" height="9" rx="2" fill="${s.color}" />
+        <text x="${lx + 13}" y="13.5" class="svg-sublabel" style="fill:var(--text-muted)">${escHtml(s.name)}</text>`;
+      lx += 13 + s.name.length * 6.2 + 14;
     });
 
-    const groupSlot = chartW / groups.length;
-    const groupInnerW = Math.min(groupSlot * 0.76, 150);
-    let barsSvg = "";
-    let dotsSvg = "";
+    const slot = chartW / groups.length;
+    const innerW = Math.min(slot * 0.74, 140);
+    let barsSvg = "", dotsSvg = "";
     const tooltips = {};
-    let idxCounter = 0;
+    let n = 0;
 
     groups.forEach((g, gi) => {
-      const gxCenter = padL + gi * groupSlot + groupSlot / 2;
-      const gxStart = gxCenter - groupInnerW / 2;
-      const bw = Math.max(10, (groupInnerW - (g.bars.length - 1) * 5) / Math.max(1, g.bars.length));
-
-      barsSvg += `<text class="svg-label" x="${gxCenter.toFixed(1)}" y="${padT + chartH + 20}" text-anchor="middle">${escHtml(g.label)}</text>`;
+      const cx = padL + gi * slot + slot / 2;
+      const sx = cx - innerW / 2;
+      const bw = Math.max(10, (innerW - (g.bars.length - 1) * 5) / Math.max(1, g.bars.length));
+      barsSvg += `<text class="svg-label" x="${cx.toFixed(1)}" y="${padT + chartH + 17}" text-anchor="middle">${escHtml(g.label)}</text>`;
       if (g.sublabel) {
-        barsSvg += `<text class="svg-sublabel" x="${gxCenter.toFixed(1)}" y="${padT + chartH + 35}" text-anchor="middle">${escHtml(g.sublabel)}</text>`;
+        barsSvg += `<text class="svg-sublabel" x="${cx.toFixed(1)}" y="${padT + chartH + 31}" text-anchor="middle">${escHtml(g.sublabel)}</text>`;
       }
-
       g.bars.forEach((b, bi) => {
-        const bx = gxStart + bi * (bw + 5);
+        const bx = sx + bi * (bw + 5);
         const by = y1(b.value);
         const bh = Math.max(b.value > 0 ? 2 : 0, padT + chartH - by);
-        const ttKey = `g_${idxCounter++}`;
-        tooltips[ttKey] = b.ttHtml;
-
-        barsSvg += `<g data-tt="${ttKey}">
-          <rect class="svg-bar" x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${b.color}" fill-opacity="0.88" />
-          <text class="svg-sublabel" x="${(bx + bw / 2).toFixed(1)}" y="${Math.max(padT + 10, by - 5).toFixed(1)}" text-anchor="middle" style="fill:var(--text)">${escHtml(b.display ?? y1Fmt(b.value))}</text>
+        const key = `g_${n++}`;
+        tooltips[key] = b.ttHtml;
+        barsSvg += `<g data-tt="${key}">
+          <rect class="svg-bar" x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2.5" fill="${b.color}" fill-opacity="0.88" />
+          <text class="svg-sublabel" x="${(bx + bw / 2).toFixed(1)}" y="${Math.max(padT + 9, by - 4).toFixed(1)}" text-anchor="middle" style="fill:var(--text)">${escHtml(b.display ?? y1Fmt(b.value))}</text>
         </g>`;
-
-        if (has2 && b.v2 !== null && b.v2 !== undefined && !Number.isNaN(b.v2)) {
-          const cx = bx + bw / 2;
-          const cy = y2(b.v2);
-          dotsSvg += `<circle class="svg-dot" data-tt="${ttKey}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4.5" fill="var(--axis2)" stroke="var(--surface)" stroke-width="1.8" />`;
+        if (has2 && b.v2 != null && !Number.isNaN(b.v2)) {
+          dotsSvg += `<circle class="svg-dot" data-tt="${key}" cx="${(bx + bw / 2).toFixed(1)}" cy="${y2(b.v2).toFixed(1)}" r="4" fill="var(--axis2)" stroke="var(--surface)" stroke-width="1.5" />`;
         }
       });
     });
 
-    const axis2Overlay = has2 && dotsSvg ? `<g class="svg-axis2-group">${dotsSvg}</g>` : "";
-
     const svg = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escHtml(y1Label)}">
-      ${legendSvg}
-      ${grid}
+      ${legendSvg}${grid}
       <line class="svg-axis-line" x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" />
       <line class="svg-axis-line" x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" />
-      ${leftTicks}
-      ${rightAxis}
-      ${barsSvg}
-      ${axis2Overlay}
-      <text class="svg-sublabel" x="6" y="${padT - 12}" style="fill:var(--text-faint)">${escHtml(y1Label)}</text>
+      ${leftTicks}${rightAxis}${barsSvg}
+      ${has2 && dotsSvg ? `<g class="svg-axis2-group">${dotsSvg}</g>` : ""}
+      <text class="svg-sublabel" x="4" y="${padT - 10}">${escHtml(y1Label)}</text>
     </svg>`;
-
     return { svg, tooltips };
   }
 
-  // 3. Scatter plot (Trade-off X vs Y)
-  function buildScatterSVG({ points, xLabel, yLabel, xFmt, yFmt, logX = false, width = 920, height = 340 }) {
+  function buildScatterSVG({ points, xLabel, yLabel, xFmt, yFmt, logX = false, width = 940, height = 320 }) {
     const valid = points.filter((p) => p.x != null && p.y != null && !Number.isNaN(p.x) && !Number.isNaN(p.y) && (!logX || p.x > 0));
-    if (!valid.length) {
-      return { svg: `<p class="muted" style="padding:18px 0">Nenhum ponto válido para este cruzamento.</p>`, tooltips: {} };
-    }
-    const padL = 72;
-    const padR = 28;
-    const padT = 24;
-    const padB = 46;
-    const chartW = width - padL - padR;
-    const chartH = height - padT - padB;
+    if (!valid.length) return { svg: `<p class="muted">Sem pontos válidos.</p>`, tooltips: {} };
 
+    const padL = 68, padR = 24, padT = 22, padB = 42;
+    const chartW = width - padL - padR, chartH = height - padT - padB;
     const maxX = niceMax(Math.max(...valid.map((p) => p.x), 0.1));
     const minX = logX ? Math.max(0.1, Math.min(...valid.map((p) => p.x)) * 0.7) : 0;
     const maxY = niceMax(Math.max(...valid.map((p) => p.y), 0.1));
 
-    const sx = (v) => {
-      if (logX) {
-        const a = Math.log10(minX);
-        const b = Math.log10(maxX);
-        return padL + ((Math.log10(v) - a) / Math.max(0.01, b - a)) * chartW;
-      }
-      return padL + (v / maxX) * chartW;
-    };
+    const sx = (v) => logX ? padL + ((Math.log10(v) - Math.log10(minX)) / Math.max(0.01, Math.log10(maxX) - Math.log10(minX))) * chartW : padL + (v / maxX) * chartW;
     const sy = (v) => padT + chartH - (v / maxY) * chartH;
 
-    let grid = "";
-    let xTicks = "";
-    let yTicks = "";
-    const steps = 4;
-
-    for (let i = 0; i <= steps; i++) {
-      const r = i / steps;
+    let grid = "", xTicks = "", yTicks = "";
+    for (let i = 0; i <= 4; i++) {
+      const r = i / 4;
       const gy = padT + chartH - r * chartH;
-      grid += `<line class="svg-grid" x1="${padL}" y1="${gy}" x2="${padL + chartW}" y2="${gy}" />`;
-      yTicks += `<text class="svg-tick" x="${padL - 8}" y="${gy + 4}" text-anchor="end">${escHtml(yFmt(maxY * r))}</text>`;
-
       const gx = padL + r * chartW;
-      grid += `<line class="svg-grid" x1="${gx}" y1="${padT}" x2="${gx}" y2="${padT + chartH}" />`;
+      grid += `<line class="svg-grid" x1="${padL}" y1="${gy}" x2="${padL + chartW}" y2="${gy}" /><line class="svg-grid" x1="${gx}" y1="${padT}" x2="${gx}" y2="${padT + chartH}" />`;
+      yTicks += `<text class="svg-tick" x="${padL - 8}" y="${gy + 3.5}" text-anchor="end">${escHtml(yFmt(maxY * r))}</text>`;
       const xv = logX ? Math.pow(10, Math.log10(minX) + r * (Math.log10(maxX) - Math.log10(minX))) : maxX * r;
-      xTicks += `<text class="svg-tick" x="${gx}" y="${padT + chartH + 18}" text-anchor="middle">${escHtml(xFmt(xv))}</text>`;
+      xTicks += `<text class="svg-tick" x="${gx}" y="${padT + chartH + 16}" text-anchor="middle">${escHtml(xFmt(xv))}</text>`;
     }
 
-    let dots = "";
-    const tooltips = {};
-    const placedBoxes = [];
-    // Prioritize labeling top-Y and extreme-X points first so key outliers always get clean labels
+    const placed = [];
     const indexed = valid.map((p, idx) => ({ p, idx, cx: sx(p.x), cy: sy(p.y) }));
-    const labelOrder = [...indexed].sort((a, b) => a.cy - b.cy);
-    const labelPlacements = new Map();
-
-    labelOrder.forEach(({ p, idx, cx, cy }) => {
-      const estW = Math.min(150, p.shortLabel.length * 6.2 + 6);
-      const estH = 13;
-      const flipLeft = cx + 9 + estW > padL + chartW;
-      const candidates = flipLeft
-        ? [
-            { x: cx - 9, y: cy + 3.5, anchor: "end", bx: cx - 9 - estW, by: cy - 8 },
-            { x: cx - 9, y: cy - 8, anchor: "end", bx: cx - 9 - estW, by: cy - 19 },
-            { x: cx - 9, y: cy + 16, anchor: "end", bx: cx - 9 - estW, by: cy + 5 },
-          ]
-        : [
-            { x: cx + 9, y: cy + 3.5, anchor: "start", bx: cx + 9, by: cy - 8 },
-            { x: cx + 9, y: cy - 8, anchor: "start", bx: cx + 9, by: cy - 19 },
-            { x: cx + 9, y: cy + 16, anchor: "start", bx: cx + 9, by: cy + 5 },
-          ];
-      for (const c of candidates) {
-        if (c.by < padT - 4 || c.by + estH > padT + chartH + 4) continue;
-        const collides = placedBoxes.some(
-          (b) => !(c.bx + estW + 4 < b.x || c.bx > b.x + b.w + 4 || c.by + estH < b.y || c.by > b.y + b.h)
-        );
-        if (!collides) {
-          placedBoxes.push({ x: c.bx, y: c.by, w: estW, h: estH });
-          labelPlacements.set(idx, c);
+    const placements = new Map();
+    [...indexed].sort((a, b) => a.cy - b.cy).forEach(({ p, idx, cx, cy }) => {
+      const w = Math.min(145, p.shortLabel.length * 6 + 6), h = 13;
+      const left = cx + 9 + w > padL + chartW;
+      const cands = left
+        ? [{ x: cx - 8, y: cy + 3.5, a: "end", bx: cx - 8 - w, by: cy - 8 }, { x: cx - 8, y: cy - 8, a: "end", bx: cx - 8 - w, by: cy - 19 }]
+        : [{ x: cx + 8, y: cy + 3.5, a: "start", bx: cx + 8, by: cy - 8 }, { x: cx + 8, y: cy - 8, a: "start", bx: cx + 8, by: cy - 19 }, { x: cx + 8, y: cy + 15, a: "start", bx: cx + 8, by: cy + 4 }];
+      for (const c of cands) {
+        if (c.by < padT - 2 || c.by + h > padT + chartH + 2) continue;
+        if (!placed.some((b) => !(c.bx + w + 4 < b.x || c.bx > b.x + b.w + 4 || c.by + h < b.y || c.by > b.y + b.h))) {
+          placed.push({ x: c.bx, y: c.by, w, h });
+          placements.set(idx, c);
           break;
         }
       }
     });
 
+    let dots = "";
+    const tooltips = {};
     indexed.forEach(({ p, idx, cx, cy }) => {
-      const ttKey = `sc_${idx}`;
-      tooltips[ttKey] = p.ttHtml;
-      const lp = labelPlacements.get(idx);
-      const lbl = lp
-        ? `<text class="svg-sublabel" x="${lp.x.toFixed(1)}" y="${lp.y.toFixed(1)}" text-anchor="${lp.anchor}" style="fill:var(--text-muted)">${escHtml(p.shortLabel)}</text>`
-        : "";
-      dots += `<g data-tt="${ttKey}">
-        <circle class="svg-dot" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5.5" fill="${p.color}" fill-opacity="0.88" stroke="var(--surface)" stroke-width="1.5" />
-        ${lbl}
+      const key = `sc_${idx}`;
+      tooltips[key] = p.ttHtml;
+      const lp = placements.get(idx);
+      dots += `<g data-tt="${key}">
+        <circle class="svg-dot" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5" fill="${p.color}" fill-opacity="0.9" stroke="var(--surface)" stroke-width="1.5" />
+        ${lp ? `<text class="svg-sublabel" x="${lp.x.toFixed(1)}" y="${lp.y.toFixed(1)}" text-anchor="${lp.a}" style="fill:var(--text-muted)">${escHtml(p.shortLabel)}</text>` : ""}
       </g>`;
     });
 
@@ -462,281 +363,181 @@
       ${grid}
       <line class="svg-axis-line" x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" />
       <line class="svg-axis-line" x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" />
-      ${xTicks}
-      ${yTicks}
-      ${dots}
-      <text class="svg-sublabel" x="${padL + chartW}" y="${height - 4}" text-anchor="end">${escHtml(xLabel)}${logX ? " (escala log)" : ""}</text>
-      <text class="svg-sublabel" x="6" y="14">${escHtml(yLabel)}</text>
+      ${xTicks}${yTicks}${dots}
+      <text class="svg-sublabel" x="${padL + chartW}" y="${height - 4}" text-anchor="end">${escHtml(xLabel)}${logX ? " (log)" : ""}</text>
+      <text class="svg-sublabel" x="4" y="13">${escHtml(yLabel)}</text>
     </svg>`;
-
     return { svg, tooltips };
   }
 
-  function runTooltipHtml(r, extraLines = []) {
-    const flagNote = r.flags.length
-      ? `<div style="margin-top:5px;color:var(--warn);font-size:11.5px">Nota: ${r.flags.map((f) => FLAG_LABELS[f]?.text || f).join(", ")}</div>`
-      : "";
-    const rows = [
-      ["RPS", r.total_reqs === 0 ? "0 (timeout)" : fmtNum(r.rps, r.rps >= 100 ? 1 : 2)],
-      ["p50 / p99", r.total_reqs === 0 ? "timeout" : `${fmtNum(r.p50_ms, 1)} / ${fmtNum(r.p99_ms, 1)} ms`],
-      ["CPU total/req", r.total_cpu_us_per_req == null ? "N/A" : fmtCpuUs(r.total_cpu_us_per_req)],
-      ["API / DB cores", `${fmtNum(r.api_cores, 3)} / ${fmtNum(r.db_cores, 3)}`],
-      ["RAM API atual", `${fmtNum(r.api_mem_cur_mb, 1)} MB`],
-      ...(r.db_mem_cur_mb > 0 ? [["RAM DB atual", `${fmtNum(r.db_mem_cur_mb, 0)} MB`]] : []),
-      ...extraLines,
-    ];
-    return `<div class="tt-title">${escHtml(shortConfigName(r))}</div>
-      ${rows.map(([k, v]) => `<div class="tt-row"><span>${escHtml(k)}</span><strong>${escHtml(v)}</strong></div>`).join("")}
-      ${flagNote}`;
-  }
-
-  // ---------- Populate Static Presentation Sections ----------
+  // ---------- Static Presentation Content ----------
   function renderStaticSections() {
-    // Footer meta
-    document.getElementById("footer-meta").textContent =
-      `${DATA.meta.total_configs} configs · ${DATA.meta.total_runs} runs · ${DATA.meta.host.arch}`;
-
-    // KPI strip
-    const kpis = [
-      { label: "Maior vazão (CRUD Read)", val: "11.053 RPS", sub: "Rust + SQLite (1000m) · 64,4 µs/req" },
-      { label: "Menor RAM da API", val: "4,2 MB", sub: "Rust + Postgres (atual) vs 397 MB Java warm" },
-      { label: "Vantagem Postgres vs SQLite (I/O em TX)", val: "14,7×", sub: "541 RPS vs teto de 36,8 RPS do SQLite" },
-      { label: "PostgreSQL 17 vs MySQL 8.4", val: "8 de 8", sub: "Postgres venceu todos os cenários com metade da RAM" },
+    const stats = [
+      ["Pico de leitura", "11.053 RPS", "Rust + SQLite (1000m) · 64 µs/req"],
+      ["Menor RAM da API", "4,2 MB", "Rust + Postgres (Java warm: 397 MB)"],
+      ["Postgres vs SQLite (I/O em TX)", "14,7×", "541 vs 36,8 RPS sob HTTP 25 ms"],
+      ["Postgres 17 vs MySQL 8.4", "8 / 8", "Postgres venceu todos com metade da RAM"],
     ];
-    document.getElementById("kpi-strip").innerHTML = kpis
-      .map(
-        (k) => `<div class="kpi-item">
-          <div class="kpi-label">${escHtml(k.label)}</div>
-          <div class="kpi-val">${escHtml(k.val)}</div>
-          <div class="kpi-sub">${escHtml(k.sub)}</div>
-        </div>`
-      )
+    document.getElementById("stat-strip").innerHTML = stats
+      .map(([l, v, s]) => `<div class="stat-cell"><div class="stat-label">${escHtml(l)}</div><div class="stat-val">${escHtml(v)}</div><div class="stat-sub">${escHtml(s)}</div></div>`)
       .join("");
 
-    // Headline findings
-    const findings = [
-      {
-        title: "SQLite vence no simples e nos joins — mas trava em I/O dentro de transação",
-        body: "Com a mesma CPU total (1.0 vCPU), <strong>SQLite embarcado</strong> entrega até <strong>3,5× mais RPS</strong> em leituras simples (11.053 vs 3.173 no Rust) e <strong>7,1× mais</strong> no join de 4 tabelas (894 vs 126 no Node). Porém, ao segurar uma chamada HTTP de 25 ms dentro da transação (<code>io_in_tx</code>), todas as linguagens travam em <strong>~36,8 RPS</strong> por causa do escritor único global — enquanto Postgres escala para <strong>541 RPS</strong>.",
-      },
-      {
-        title: "No SQLite pesado, o driver importa mais que a linguagem",
-        body: "Em leituras simples, Rust (7.092 RPS) e Go (3.654 RPS) lideram com folga. Mas em <code>join_report</code> e <code>fts_search</code> no SQLite, o <strong>Node Express (better-sqlite3 em C nativo síncrono)</strong> bate Rust (<code>sqlx-sqlite</code> via canal async) e Go (<code>modernc.org/sqlite</code> transpilado em Go puro): <strong>894 vs 500 vs 402 RPS</strong> em 1000m.",
-      },
-      {
-        title: "PostgreSQL 17 superou MySQL 8.4 em 100% dos testes em 0.5 vCPU",
-        body: "Em escrita com busca textual, Postgres foi <strong>5,2× mais rápido</strong> (1.164 vs 207–223 RPS). Em FTS, <strong>2,6×</strong>. Em CSV 50k, <strong>2,4×</strong>. Em transações, <strong>1,65×</strong>. Tudo isso usando <strong>202–451 MB de RAM</strong> contra <strong>581–849 MB</strong> do MySQL 8.4.",
-      },
-      {
-        title: "MongoDB 8 vai bem em documento simples, mas desaba em modelo relacional",
-        body: "No Express, MongoDB venceu Postgres em escrita simples (<strong>590 vs 574 RPS</strong>) e atualização de estoque (457 vs 410 RPS — <em>sem transação ACID real</em>). Mas no join de 4 coleções (<code>$lookup</code>) caiu para <strong>16,1 RPS</strong> (p50 = 944 ms) e não conseguiu concluir nenhum CSV de 50k linhas em 20s.",
-      },
-      {
-        title: "Frameworks e JVM: custo visível no simples, abismo no arranque frio do Java",
-        body: "<strong>Go stdlib vs Gin</strong> empatam (~1–6%). <strong>NestJS + TypeORM</strong> custa <strong>~45–52% menos RPS e 2× RAM</strong> no CRUD simples vs Express, mas empata quando o banco vira gargalo. <strong>Java 25 + Spring Boot 4</strong> sofre <strong>3×–5,4×</strong> frio sob 0.5 vCPU (174 → 931 RPS), mas depois de quente lidera o <code>join_report</code> no Postgres (<strong>139,4 RPS</strong>).",
-      },
-      {
-        title: "Rede real nivela o RPS, mas não elimina a economia de CPU — e CDN faz surpresa",
-        body: "No Tailscale (~23 ms RTT), a vantagem de 3,25× do Rust sobre Express em <code>crud_read</code> cai para 12% em RPS (1.343 vs 1.191), porém Rust gasta <strong>40% menos CPU</strong> (0,253 vs 0,421 cores). Na Cloudflare (WAN), a borda fez cache automático do <code>.csv</code> (5,75 RPS com ~0% de CPU na origem). E o TLS interno do Postgres custou <strong>13–20%</strong> em rotas chatty.",
-      },
+    const takeaways = [
+      `<strong>SQLite embarcado ganha em leitura e join, mas trava em I/O na transação.</strong> Em 1.0 vCPU total, Rust + SQLite faz 3,5× mais RPS que Postgres em leitura simples (11.053 vs 3.173) e Express + SQLite faz 7,1× mais em join de 4 tabelas (894 vs 126). Mas qualquer chamada HTTP de 25 ms dentro da transação derruba todas as linguagens para 36,8 RPS.`,
+      `<strong>No SQLite pesado, o driver pesa mais que a linguagem.</strong> Em <code>join_report</code> e <code>fts_search</code>, <code>better-sqlite3</code> (Node, C nativo) superou Rust (<code>sqlx-sqlite</code>, canal async) e Go (<code>modernc.org/sqlite</code>, Go puro): 894 vs 500 vs 402 RPS em 1000m.`,
+      `<strong>PostgreSQL 17 bateu MySQL 8.4 em todos os cenários sob 0.5 vCPU.</strong> Fez até 5,2× mais em escrita com busca textual (1.164 vs 207 RPS) e 2,6× mais em FTS, usando 202 a 451 MB de RAM contra 581 a 849 MB do MySQL.`,
+      `<strong>MongoDB 8 foi bem em escrita simples (590 RPS), mas falhou em consultas relacionais.</strong> Caiu para 16,1 RPS no join com <code>$lookup</code> e deu timeout no CSV de 50k linhas. Em <code>tx_orders</code> e <code>io_in_tx</code>, rodou standalone sem ACID multi-documento.`,
+      `<strong>Go stdlib e Gin empatam; NestJS e Java cobram preço claro em 500m.</strong> NestJS custou ~50% de RPS e 2× mais RAM no CRUD simples, mas empatou quando o banco virou gargalo. Java 25 levou 20 a 40s para aquecer (queda de 3× a 5,4× frio), mas depois de quente liderou o join no Postgres (139,4 RPS).`,
+      `<strong>Rede real nivela RPS, mas preserva a economia de CPU.</strong> No Tailscale (~23 ms), Rust (1.343), Go (1.328) e Express (1.191) ficam próximos em leitura, só que Rust consome 40% menos CPU (0,253 vs 0,421 cores). TLS interno no Postgres custou 13% a 20% em rotas curtas.`,
     ];
-    document.getElementById("headline-findings").innerHTML = findings
-      .map((f) => `<div class="finding-item"><h4>${escHtml(f.title)}</h4><p>${f.body}</p></div>`)
-      .join("");
+    document.getElementById("headline-findings").innerHTML = takeaways.map((t) => `<li>${t}</li>`).join("");
 
-    // Env specs
     const h = DATA.meta.host;
     const lim = DATA.meta.limits;
     const envRows = [
-      ["Servidor", `${h.arch} · ${h.cpu} · ${h.ram}`],
-      ["Sistema / Orquestrador", h.os],
+      ["Host", `${h.arch}, ${h.cpu}, ${h.ram}`],
+      ["Sistema", h.os],
       ["Disco", h.disk],
-      ["Limite da API", lim.api_default],
-      ["Escala SQLite", lim.api_sqlite_scale],
-      ["Limite DB externo", lim.db_external],
-      ["Pool de conexões", lim.db_pool],
-      ["Isolamento da VM", "Serviços não essenciais desligados; CPU do host nunca passou de 79,4% em 500m (86% em 1000m)."],
+      ["API padrão", lim.api_default],
+      ["SQLite escala", lim.api_sqlite_scale],
+      ["DB externo", lim.db_external],
+      ["Pool", lim.db_pool],
+      ["Dataset", "65.050 linhas (50 cat., 5k users, 10k prod., 50k orders)"],
     ];
     document.getElementById("env-specs").innerHTML = envRows
-      .map(([k, v]) => `<div class="spec-row"><dt>${escHtml(k)}</dt><dd>${escHtml(v)}</dd></div>`)
+      .map(([k, v]) => `<div class="kv-row"><dt>${escHtml(k)}</dt><dd>${escHtml(v)}</dd></div>`)
       .join("");
 
-    // Dataset table
-    document.querySelector("#dataset-table tbody").innerHTML = DATA.meta.dataset.tables
-      .map(
-        (t) => `<tr>
-          <td><code>${escHtml(t.name)}</code></td>
-          <td class="num">${t.rows ? fmtInt(t.rows) : "dinâmica"}</td>
-          <td class="muted">${escHtml(t.desc)}</td>
-        </tr>`
-      )
-      .join("");
+    document.getElementById("networks-list").innerHTML = NETWORKS.map(
+      (n) => `<div class="kv-row"><dt><strong>${escHtml(n.name)}</strong> (${escHtml(n.rtt)})</dt><dd>${escHtml(n.desc)}</dd></div>`
+    ).join("");
 
-    // Scenarios table
     document.querySelector("#scenarios-table tbody").innerHTML = SCENARIOS.map(
       (s) => `<tr>
-        <td><strong>${escHtml(s.name)}</strong><br /><span class="muted"><code>${escHtml(s.id)}</code></span></td>
-        <td><span class="badge-muted">${escHtml(s.group)}</span></td>
-        <td><code>${escHtml(s.endpoint)}</code></td>
+        <td><strong>${escHtml(s.short)}</strong> <span class="mono cell-dim">${escHtml(s.id)}</span></td>
+        <td class="mono">${escHtml(s.endpoint)}</td>
         <td class="num">${s.concurrency}</td>
-        <td>${escHtml(s.duration)}</td>
-        <td class="muted">${escHtml(s.desc)}</td>
+        <td class="mono">${escHtml(s.duration)}</td>
+        <td>${escHtml(s.focus)}</td>
       </tr>`
     ).join("");
 
-    // Networks list
-    document.getElementById("networks-list").innerHTML = NETWORKS.map(
-      (n) => `<div class="net-row">
-        <div class="net-row-head"><strong>${escHtml(n.name)}</strong><span class="net-rtt">RTT ${escHtml(n.rtt)}</span></div>
-        <p>${escHtml(n.desc)}</p>
-      </div>`
-    ).join("");
-
-    // Coverage matrix
     const dbIds = ["sqlite", "postgres", "mysql", "mongodb"];
     document.querySelector("#coverage-table tbody").innerHTML = STACKS.map((st) => {
-      const cells = dbIds
-        .map((dbId) => {
-          const matching = RUNS.filter((r) => r.stack === st.id && r.db === dbId);
-          if (!matching.length) return `<td class="matrix-empty">—</td>`;
-          const tags = new Set();
-          matching.forEach((r) => {
-            if (r.net === "loopback" && r.cpu_limit === "500m") tags.add(r.warm ? "500m warm" : "500m");
-            if (r.net === "loopback" && r.cpu_limit === "1000m") tags.add("1000m");
-            if (r.net === "loopback-tls") tags.add("TLS");
-            if (r.net === "tailscale") tags.add("Tailscale");
-            if (r.net === "wan-cf") tags.add("WAN-CF");
-          });
-          return `<td class="matrix-cell">${escHtml([...tags].join(" · "))}</td>`;
-        })
-        .join("");
+      const cells = dbIds.map((dbId) => {
+        const m = RUNS.filter((r) => r.stack === st.id && r.db === dbId);
+        if (!m.length) return `<td class="cell-dim">-</td>`;
+        const tags = new Set();
+        m.forEach((r) => {
+          if (r.net === "loopback" && r.cpu_limit === "500m") tags.add(r.warm ? "warm" : "500m");
+          if (r.net === "loopback" && r.cpu_limit === "1000m") tags.add("1000m");
+          if (r.net === "loopback-tls") tags.add("TLS");
+          if (r.net === "tailscale") tags.add("TS");
+          if (r.net === "wan-cf") tags.add("WAN");
+        });
+        return `<td class="mono">${escHtml([...tags].join(", "))}</td>`;
+      }).join("");
       return `<tr><td><strong>${escHtml(st.short)}</strong></td>${cells}</tr>`;
     }).join("");
 
-    // Summary winners table (Loopback 500m, using warm Java where available)
+    // Winners table (compact, no wrapping!)
     const lb500 = RUNS.filter(
-      (r) =>
-        r.net === "loopback" &&
-        r.cpu_limit === "500m" &&
+      (r) => r.net === "loopback" && r.cpu_limit === "500m" &&
         !(r.stack === "java-spring" && !r.warm && RUNS.some((w) => w.stack === "java-spring" && w.db === r.db && w.warm && w.scenario === r.scenario))
     );
+    const shortTag = (r) => `${STACK_MAP[r.stack]?.short || r.stack} (${r.db})`;
     document.querySelector("#summary-winners-table tbody").innerHTML = SCENARIOS.map((sc) => {
-      const scRuns = lb500.filter((r) => r.scenario === sc.id);
-      const valid = scRuns.filter((r) => r.total_reqs > 0);
+      const list = lb500.filter((r) => r.scenario === sc.id);
+      const valid = list.filter((r) => r.total_reqs > 0);
       const topRps = [...valid].sort((a, b) => b.rps - a.rps)[0];
       const topEff = [...valid].sort((a, b) => a.total_cpu_us_per_req - b.total_cpu_us_per_req)[0];
       const topExt = [...valid.filter((r) => r.db !== "sqlite")].sort((a, b) => b.rps - a.rps)[0];
-      const worst = scRuns.find((r) => r.total_reqs === 0) || [...valid].sort((a, b) => b.total_cpu_us_per_req - a.total_cpu_us_per_req)[0];
+      const worst = list.find((r) => r.total_reqs === 0) || [...valid].sort((a, b) => b.total_cpu_us_per_req - a.total_cpu_us_per_req)[0];
 
       return `<tr>
         <td><strong>${escHtml(sc.short)}</strong></td>
-        <td><strong>${escHtml(fmtNum(topRps.rps, topRps.rps >= 100 ? 0 : 1))} RPS</strong><br /><span class="muted">${escHtml(shortConfigName(topRps))}</span></td>
-        <td><strong>${escHtml(fmtCpuUs(topEff.total_cpu_us_per_req))}</strong><br /><span class="muted">${escHtml(shortConfigName(topEff))}</span></td>
-        <td><strong>${escHtml(fmtNum(topExt.rps, topExt.rps >= 100 ? 0 : 1))} RPS</strong><br /><span class="muted">${escHtml(shortConfigName(topExt))}</span></td>
-        <td>${worst.total_reqs === 0 ? "<strong>Timeout (&gt;20s)</strong>" : `<strong>${escHtml(fmtCpuUs(worst.total_cpu_us_per_req))}</strong>`}<br /><span class="muted">${escHtml(shortConfigName(worst))}</span></td>
+        <td><span class="mono"><strong>${escHtml(fmtNum(topRps.rps, topRps.rps >= 100 ? 0 : 1))}</strong></span> <span class="cell-dim">${escHtml(shortTag(topRps))}</span></td>
+        <td><span class="mono"><strong>${escHtml(fmtCpuUs(topEff.total_cpu_us_per_req))}</strong></span> <span class="cell-dim">${escHtml(shortTag(topEff))}</span></td>
+        <td><span class="mono"><strong>${escHtml(fmtNum(topExt.rps, topExt.rps >= 100 ? 0 : 1))}</strong></span> <span class="cell-dim">${escHtml(shortTag(topExt))}</span></td>
+        <td><span class="mono">${worst.total_reqs === 0 ? "timeout" : escHtml(fmtCpuUs(worst.total_cpu_us_per_req))}</span> <span class="cell-dim">${escHtml(shortTag(worst))}</span></td>
       </tr>`;
     }).join("");
 
-    // DB Pros & Cons cards
-    document.getElementById("db-cards").innerHTML = DBS.map(
-      (d) => `<div class="tech-card">
-        <div class="tech-card-head">
-          <div class="tech-title"><span class="color-dot" style="background:${d.color}"></span><h4>${escHtml(d.name)}</h4></div>
+    // Flat DB & Stack pros/cons rows (no cards!)
+    document.getElementById("db-list").innerHTML = DBS.map(
+      (d) => `<div class="compare-row">
+        <div>
+          <div class="compare-name"><span class="dot" style="background:${d.color}"></span>${escHtml(d.name)}</div>
+          <div class="compare-sub">${escHtml(d.config)}</div>
         </div>
-        <div class="tech-meta">${escHtml(d.config)}</div>
-        <div class="pc-cols">
-          <div>
-            <p class="pc-list-title pro">Pontos fortes</p>
-            <ul class="pc-list">${d.pros.map((p) => `<li>${escHtml(p)}</li>`).join("")}</ul>
-          </div>
-          <div>
-            <p class="pc-list-title con">Pontos fracos</p>
-            <ul class="pc-list">${d.cons.map((c) => `<li>${escHtml(c)}</li>`).join("")}</ul>
-          </div>
-        </div>
-        <div class="tech-foot"><strong>Quando faz sentido:</strong> ${escHtml(d.best_for)}</div>
+        <div class="compare-col pros"><ul>${d.pros.map((p) => `<li>${escHtml(p)}</li>`).join("")}</ul></div>
+        <div class="compare-col cons"><ul>${d.cons.map((c) => `<li>${escHtml(c)}</li>`).join("")}</ul></div>
       </div>`
     ).join("");
 
-    // Stack Pros & Cons cards
-    document.getElementById("stack-cards").innerHTML = STACKS.map((s) => {
-      // Actual baseline RAM on crud_read loopback 500m
+    document.getElementById("stack-list").innerHTML = STACKS.map((s) => {
       const sample = RUNS.find((r) => r.stack === s.id && r.net === "loopback" && r.cpu_limit === "500m" && r.scenario === "crud_read" && (s.id !== "java-spring" || r.warm));
-      const ramTxt = sample ? `RAM atual: ~${fmtNum(sample.api_mem_cur_mb, 1)} MB (${sample.db})` : "";
-      return `<div class="tech-card">
-        <div class="tech-card-head">
-          <div class="tech-title"><span class="color-dot" style="background:${s.color}"></span><h4>${escHtml(s.name)}</h4></div>
-          <span class="tech-meta">${escHtml(ramTxt)}</span>
+      const ram = sample ? `RAM ${fmtNum(sample.api_mem_cur_mb, 1)} MB (${sample.db})` : "";
+      return `<div class="compare-row">
+        <div>
+          <div class="compare-name"><span class="dot" style="background:${s.color}"></span>${escHtml(s.name)}</div>
+          <div class="compare-sub">${escHtml(s.runtime)}${ram ? " · " + escHtml(ram) : ""}</div>
         </div>
-        <div class="tech-meta">${escHtml(s.runtime)} · ${escHtml(s.drivers)}</div>
-        <div class="pc-cols">
-          <div>
-            <p class="pc-list-title pro">Pontos fortes</p>
-            <ul class="pc-list">${s.pros.map((p) => `<li>${escHtml(p)}</li>`).join("")}</ul>
-          </div>
-          <div>
-            <p class="pc-list-title con">Pontos fracos</p>
-            <ul class="pc-list">${s.cons.map((c) => `<li>${escHtml(c)}</li>`).join("")}</ul>
-          </div>
-        </div>
+        <div class="compare-col pros"><ul>${s.pros.map((p) => `<li>${escHtml(p)}</li>`).join("")}</ul></div>
+        <div class="compare-col cons"><ul>${s.cons.map((c) => `<li>${escHtml(c)}</li>`).join("")}</ul></div>
       </div>`;
     }).join("");
 
-    // Caveats
+    // Flat caveat rows (no cards!)
     document.getElementById("caveats-list").innerHTML = DATA.caveats
       .map(
-        (c, i) => `<article class="caveat-card">
-          <div class="caveat-head">
-            <span class="sev-badge sev-${escHtml(c.severity)}">Impacto ${escHtml(c.severity)}</span>
-            <h4>${i + 1}. ${escHtml(c.title)}</h4>
+        (c) => `<div class="caveat-row">
+          <span class="sev sev-${escHtml(c.severity)}">${escHtml(c.severity)}</span>
+          <div class="caveat-body">
+            <span class="caveat-title">${escHtml(c.title)}</span>
+            <span class="caveat-scope">${escHtml(c.affected)}</span>
+            <p class="caveat-text">${escHtml(c.detail)} <span class="caveat-fix">Ajuste: ${escHtml(c.fix)}</span></p>
           </div>
-          <div class="caveat-affected">Afeta: ${escHtml(c.affected)}</div>
-          <p>${escHtml(c.detail)}</p>
-          <div class="caveat-fix"><strong>Para a próxima rodada:</strong> ${escHtml(c.fix)}</div>
-        </article>`
+        </div>`
       )
       .join("");
   }
 
   // ---------- Presentation Interactive Charts ----------
-  const presState = {
+  const st = {
     c1Scenario: "crud_read",
     c2Scenario: "crud_read",
     c3Mode: "compiled",
     c3Scenario: "crud_write",
     c4Pair: "node-sqlite",
     c5Db: "postgres",
-    c6Scenario: "crud_read",
   };
 
-  function makePills(containerId, items, activeId, onClick) {
-    const el = document.getElementById(containerId);
-    el.innerHTML = items
-      .map((it) => `<button type="button" class="pill-btn ${it.id === activeId ? "active" : ""}" data-id="${escHtml(it.id)}">${escHtml(it.label)}</button>`)
-      .join("");
-    el.querySelectorAll(".pill-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        el.querySelectorAll(".pill-btn").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        onClick(btn.getAttribute("data-id"));
+  function makePills(id, items, activeId, onPick) {
+    const el = document.getElementById(id);
+    el.innerHTML = items.map((it) => `<button type="button" class="pill-btn ${it.id === activeId ? "active" : ""}" data-id="${escHtml(it.id)}">${escHtml(it.label)}</button>`).join("");
+    el.querySelectorAll(".pill-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        el.querySelectorAll(".pill-btn").forEach((x) => x.classList.remove("active"));
+        b.classList.add("active");
+        onPick(b.getAttribute("data-id"));
       });
     });
   }
 
-  // Chart 1: Overview loopback ranking
   const C1_NOTES = {
-    crud_read: "Em leituras simples por PK, <strong>Rust + SQLite</strong> domina (7.092 RPS em 500m e 11.053 em 1000m, gastando só 64–70 µs/req). Entre bancos externos, <strong>Go + Postgres (3.703 RPS)</strong> supera Rust + Postgres (3.173 RPS) por menor latência do driver pgx vs SQLx em consultas curtas.",
-    crud_write: "Escrita simples (POST + PUT com índice FTS): <strong>Rust + Postgres (1.164 RPS)</strong> e <strong>Go + Postgres (1.097 RPS)</strong> lideram ligeiramente acima do teto WAL do SQLite (~1.051 RPS). Já o <strong>MySQL 8.4</strong> cai para 192–223 RPS devido a <code>innodb_flush_log_at_trx_commit=1</code> + sincronização de índice <code>FULLTEXT</code>.",
-    fts_search: "Na busca textual, <strong>Node Express + SQLite (better-sqlite3 em C nativo)</strong> vence todos em 500m (376 RPS) e dispara para 834 RPS em 1000m. <div class='inline-warn'><strong>Ressalva:</strong> Os 304,6 RPS de <code>go-stdlib + Postgres</code> refletem deriva de estado após <code>crud_write</code> no mesmo pod (em pod limpo no Tailscale fez 117 RPS). E a queda do <code>go-gin</code> (108,7 RPS) está marcada para reteste.</div>",
-    tx_orders: "Em transações curtas (~1 ms), <strong>SQLite WAL</strong> (794–840 RPS) supera Postgres 500m (410–701 RPS) porque evita 5 idas e vindas TCP por transação. <div class='inline-warn'><strong>Ressalva:</strong> MongoDB 8 (457 RPS) rodou sem Replica Set — usou atualização atômica + compensação manual, não transação ACID multi-documento.</div>",
-    join_report: "O JOIN de 4 tabelas com filtro e ordenação evidencia o gargalo de 0.5 vCPU no banco externo: todos no Postgres ficam presos entre <strong>105 e 139 RPS</strong> (com <strong>Java warm em 1º lugar</strong> via JdbcTemplate). Enquanto isso, <strong>Express + SQLite</strong> entrega <strong>470 RPS em 500m</strong> e <strong>894 RPS em 1000m</strong>. MongoDB (<code>$lookup</code>) desaba para <strong>16,1 RPS</strong>.",
-    csv_export: "Streaming de 50.000 linhas (~6,2 MB): <strong>Rust + Postgres (3,4 RPS / 20,5 MB/s)</strong> vence porque o Postgres processa o JOIN em seu próprio 0.5 vCPU enquanto a API formata o CSV em paralelo. No SQLite, <code>sqlx-sqlite</code> do Rust cai para 0,4 RPS pelo custo de canal assíncrono por linha. <div class='inline-warn'><strong>Falha:</strong> MongoDB 8 sofreu <strong>timeout total (&gt;20s, 0 concluídas)</strong> com 98% de throttling no DB.</div>",
-    image_upload: "Upload de 256 KB + SHA-256 + gravação em disco real: <strong>Go + Postgres (301 RPS)</strong> e <strong>Go + SQLite (255 RPS)</strong> lideram graças ao SHA-256 acelerado por hardware ARM64 na stdlib do Go. Note que o p99 sobe em todas as stacks devido a flushes do Btrfs.",
-    io_in_tx: "O divisor de águas arquitetural: segurar uma chamada HTTP de 25 ms dentro da transação trava <strong>TODAS</strong> as stacks com SQLite em <strong>~36,8 RPS</strong> (limite teórico 1000/27 ms), mesmo em 1000m. <strong>Postgres</strong> escala 14,7× mais (<strong>541 RPS</strong>) e <strong>MySQL</strong> chega a 329 RPS via lock por linha. <div class='inline-warn'><strong>Ressalva:</strong> MongoDB (295 RPS) não segura transação ACID aberta durante o HTTP — o estoque já foi debitado antes da chamada externa.</div>",
+    crud_read: "Rust + SQLite lidera em 500m (7.092 RPS, 70 µs/req) e chega a 11.053 RPS em 1000m. Entre bancos externos, Go + Postgres (3.703 RPS) passa Rust + Postgres (3.173 RPS).",
+    crud_write: "Rust + Postgres (1.164 RPS) e Go + Postgres (1.097 RPS) ficam pouco acima do limite WAL do SQLite (~1.051 RPS). MySQL 8.4 cai para 192 a 223 RPS com flush por commit e índice FULLTEXT.",
+    fts_search: "Express + SQLite (better-sqlite3 em C nativo) vence em 500m (376 RPS) e 1000m (834 RPS). <span class='warn-line'>Ressalva: os 304,6 RPS do Go + Postgres têm deriva de estado pós crud_write (em pod limpo no Tailscale fez 117 RPS).</span>",
+    tx_orders: "Em transações curtas (~1 ms), SQLite WAL (794 a 840 RPS) supera Postgres 500m (410 a 701 RPS) por evitar 5 idas e vindas TCP. <span class='warn-line'>Ressalva: MongoDB (457 RPS) rodou standalone, sem transação ACID multi-documento.</span>",
+    join_report: "Postgres 500m satura entre 105 e 139 RPS (Java warm em 1º via JdbcTemplate). Express + SQLite faz 470 RPS em 500m e 894 em 1000m. MongoDB ($lookup) cai para 16,1 RPS.",
+    csv_export: "Rust + Postgres (3,4 RPS) lidera porque o banco executa o join enquanto a API faz streaming. No SQLite, sqlx-sqlite cai para 0,4 RPS. <span class='warn-line'>MongoDB deu timeout (>20s, 0 concluídas).</span>",
+    image_upload: "Go + Postgres (301 RPS) e Go + SQLite (255 RPS) lideram com SHA-256 acelerado em ARM64. Picos de p99 vêm de flushes do Btrfs.",
+    io_in_tx: "Com HTTP de 25 ms dentro da transação, todas as stacks em SQLite travam em 36,8 RPS mesmo em 1000m. Postgres chega a 541 RPS (14,7×) via MVCC. <span class='warn-line'>Ressalva: MongoDB (295 RPS) não mantém transação aberta durante o HTTP.</span>",
   };
 
   function renderChart1() {
-    const sc = presState.c1Scenario;
+    const sc = st.c1Scenario;
     const axis2 = document.getElementById("c1-axis2").value;
     const inc1000 = document.getElementById("c1-include-1000m").checked;
     const incCold = document.getElementById("c1-include-cold").checked;
@@ -744,443 +545,274 @@
     let rows = RUNS.filter((r) => r.net === "loopback" && r.scenario === sc);
     if (!inc1000) rows = rows.filter((r) => r.cpu_limit === "500m");
     if (!incCold) {
-      rows = rows.filter((r) => {
-        if (r.stack !== "java-spring" || r.warm) return true;
-        // Hide cold if warm exists for same db+scenario, or hide cold anyway if user unchecked
-        return !RUNS.some((w) => w.stack === "java-spring" && w.db === r.db && w.warm && w.scenario === sc);
-      });
+      rows = rows.filter((r) => r.stack !== "java-spring" || r.warm || !RUNS.some((w) => w.stack === "java-spring" && w.db === r.db && w.warm && w.scenario === sc));
     }
     rows.sort((a, b) => b.rps - a.rps);
 
     const m1 = METRIC_META.rps;
     const m2 = axis2 ? METRIC_META[axis2] : null;
-
-    const items = rows.map((r) => ({
-      id: r.label,
-      label: shortConfigName(r),
-      v1: r.rps,
-      v1Display: r.total_reqs === 0 ? "0 (timeout)" : m1.fmt(r.rps),
-      v2: axis2 ? r[axis2] : null,
-      color: DB_MAP[r.db]?.color || "#60a5fa",
-      flagText: r.flags.includes("no_acid_tx")
-        ? "⚠ sem ACID"
-        : r.flags.includes("fts_state_drift")
-        ? "⚠ drift"
-        : r.flags.includes("jvm_cold")
-        ? "(frio)"
-        : "",
-      ttHtml: runTooltipHtml(r),
-    }));
-
     const { svg, tooltips } = buildHorizontalDualAxisSVG({
-      items,
-      m1Label: `Vazão em ${SCENARIO_MAP[sc].name} (RPS)`,
+      items: rows.map((r) => ({
+        label: shortConfigName(r),
+        v1: r.rps,
+        v1Display: r.total_reqs === 0 ? "0 (timeout)" : m1.fmt(r.rps),
+        v2: axis2 ? r[axis2] : null,
+        color: DB_MAP[r.db]?.color || "#5b9cf6",
+        flagText: r.flags.includes("no_acid_tx") ? "(sem ACID)" : r.flags.includes("fts_state_drift") ? "(drift)" : "",
+        ttHtml: runTooltipHtml(r),
+      })),
+      m1Label: `${SCENARIO_MAP[sc].short} (RPS)`,
       m1Fmt: m1.fmt,
       m2Label: m2 ? m2.label : null,
       m2Fmt: m2 ? m2.fmt : null,
     });
-
-    const stage = document.getElementById("chart-overview");
-    stage.innerHTML = svg;
-    bindTooltips(stage.querySelector("svg"), tooltips);
+    const frame = document.getElementById("chart-overview");
+    frame.innerHTML = svg;
+    bindTooltips(frame.querySelector("svg"), tooltips);
     document.getElementById("c1-analysis").innerHTML = C1_NOTES[sc] || "";
   }
 
-  // Chart 2: SQLite 500m vs 1000m vs Postgres 500m+500m
   const C2_NOTES = {
-    crud_read: "<strong>Leitura simples:</strong> SQLite em <code>500m</code> (metade da CPU total) já vence Postgres no Rust (2,2×) e Express (1,4×). Em <code>1000m</code> (mesma CPU total de 1.0 vCPU), SQLite dispara para <strong>3,5×</strong> no Rust (11.053 vs 3.173 RPS) e quase 2× no Go e Node, cortando 45–74% do custo de CPU/req.",
-    crud_write: "<strong>Escrita simples:</strong> Ao dobrar de 500m para 1000m, Rust + SQLite fica parado (1.051 → 1.056 RPS) — bateu no teto de escritor único WAL. No Node Express, porém, SQLite ainda supera Postgres (980 vs 574 RPS) porque evitar a rede poupa mais CPU do event loop do que o lock WAL custa.",
-    join_report: "<strong>JOIN de 4 tabelas:</strong> Dobrar o SQLite para 1000m entrega escalabilidade quase linear (~1,95× em todas as stacks!), chegando a <strong>894 RPS no Node Express</strong> — <strong>7,1× acima do Postgres 500m</strong>, que satura seu 0.5 vCPU ao redor de 105–126 RPS.",
-    fts_search: "<strong>Busca textual (FTS):</strong> SQLite 1000m escala 1,5×–2,2× sobre 500m, com Node Express atingindo <strong>834 RPS</strong>. No Postgres, a marca de 305 RPS do Go loopback tem ressalva de deriva de estado da base.",
-    tx_orders: "<strong>Transações curtas:</strong> Mesmo sob 24 conexões simultâneas, SQLite WAL com <code>BEGIN IMMEDIATE</code> (818–840 RPS) supera Postgres (410–701 RPS) porque transações curtas de ~1 ms pagam menos em fila local do que em 5 round-trips TCP no Postgres (lembrando a diferença de <code>synchronous=NORMAL</code> vs <code>synchronous_commit=on</code>).",
-    csv_export: "<strong>Exportação CSV 50k:</strong> Aqui o Postgres separado compensa em stacks compiladas: <strong>3,4 vs 1,0 RPS no Rust</strong> e <strong>2,5 vs 2,0 RPS no Go</strong>, pois executa o JOIN em processo próprio enquanto a API faz streaming. No Node Express, SQLite 1000m (2,3 RPS) vira sobre Postgres (1,0 RPS).",
-    io_in_tx: "<strong>Gargalo decisivo do SQLite:</strong> Dobrar de 500m para 1000m produz ganho <strong>ZERO</strong> (36,8 → 36,6 RPS), usando só 0,03–0,09 cores. O banco inteiro fica esperando a resposta HTTP de 25 ms. PostgreSQL libera outras linhas via MVCC e entrega <strong>299–541 RPS (até 14,7× mais)</strong>.",
+    crud_read: "Em 1000m (mesma CPU total que 500m API + 500m PG), SQLite entrega 3,5× mais RPS no Rust (11.053 vs 3.173) e corta 45% a 74% da CPU/req.",
+    crud_write: "Dobrar SQLite para 1000m não passa de ~1.060 RPS (limite do escritor único WAL). Ainda assim, no Node Express, SQLite supera Postgres (980 vs 574 RPS).",
+    join_report: "SQLite escala quase 2× de 500m para 1000m em todas as linguagens, batendo 894 RPS no Express (7,1× acima do Postgres 500m).",
+    fts_search: "SQLite 1000m sobe 1,5× a 2,2× sobre 500m, chegando a 834 RPS no Express.",
+    tx_orders: "Transações curtas ficam em 818 a 840 RPS no SQLite WAL contra 410 a 701 RPS no Postgres (SQLite sem fsync por commit).",
+    csv_export: "Com 50k linhas, o processo separado do Postgres compensa em Rust (3,4 vs 1,0 RPS) e Go (2,5 vs 2,0 RPS).",
+    io_in_tx: "Dobrar SQLite para 1000m dá ganho zero (36,8 vs 36,6 RPS), usando menos de 0,1 core. Postgres chega a 541 RPS.",
   };
 
   function renderChart2() {
-    const sc = presState.c2Scenario;
+    const sc = st.c2Scenario;
     const axis2 = document.getElementById("c2-axis2").value;
     const stacks = ["rust-poem", "go-stdlib", "node-express"];
     const series = [
-      { key: "sq500", name: "SQLite 500m (0.5 vCPU)", color: "#60a5fa", suffix: "_sqlite_loopback_500m" },
-      { key: "sq1000", name: "SQLite 1000m (1.0 vCPU)", color: "#2563eb", suffix: "_sqlite_loopback_1000m" },
-      { key: "pg500", name: "Postgres 500m+500m (1.0 vCPU)", color: "#34d399", suffix: "_postgres_loopback_500m" },
+      { name: "SQLite 500m", color: "#5b9cf6", suffix: "_sqlite_loopback_500m" },
+      { name: "SQLite 1000m", color: "#2d6cdf", suffix: "_sqlite_loopback_1000m" },
+      { name: "Postgres 500m+500m", color: "#34c78e", suffix: "_postgres_loopback_500m" },
     ];
-
-    const m1 = METRIC_META.rps;
     const m2 = axis2 ? METRIC_META[axis2] : null;
-
-    const groups = stacks.map((st) => {
-      const r500 = findRun(`${st}_sqlite_loopback_500m`, sc);
-      const r1000 = findRun(`${st}_sqlite_loopback_1000m`, sc);
-      const scaleTxt = r500 && r1000 && r500.rps > 0 ? `500m→1000m: ${fmtNum(r1000.rps / r500.rps, 2)}×` : "";
+    const groups = stacks.map((s) => {
+      const r5 = findRun(`${s}_sqlite_loopback_500m`, sc);
+      const r1 = findRun(`${s}_sqlite_loopback_1000m`, sc);
       return {
-        label: STACK_MAP[st].short,
-        sublabel: scaleTxt,
-        bars: series.map((s) => {
-          const r = findRun(`${st}${s.suffix}`, sc);
-          return {
-            series: s.name,
-            value: r ? r.rps : 0,
-            display: r ? m1.fmt(r.rps) : "—",
-            v2: r && axis2 ? r[axis2] : null,
-            color: s.color,
-            ttHtml: r ? runTooltipHtml(r) : "",
-          };
+        label: STACK_MAP[s].short,
+        sublabel: r5 && r1 && r5.rps > 0 ? `500m→1k: ${fmtNum(r1.rps / r5.rps, 2)}×` : "",
+        bars: series.map((sr) => {
+          const r = findRun(`${s}${sr.suffix}`, sc);
+          return { series: sr.name, value: r?.rps || 0, display: r ? METRIC_META.rps.fmt(r.rps) : "-", v2: r && axis2 ? r[axis2] : null, color: sr.color, ttHtml: r ? runTooltipHtml(r) : "" };
         }),
       };
     });
-
     const { svg, tooltips } = buildGroupedDualAxisSVG({
-      groups,
-      seriesLegend: series,
-      y1Label: `RPS (${SCENARIO_MAP[sc].short})`,
-      y1Fmt: m1.fmt,
-      y2Label: m2 ? m2.label : null,
-      y2Fmt: m2 ? m2.fmt : null,
-      width: 920,
-      height: 310,
+      groups, seriesLegend: series, y1Label: `RPS (${SCENARIO_MAP[sc].short})`, y1Fmt: METRIC_META.rps.fmt,
+      y2Label: m2 ? m2.label : null, y2Fmt: m2 ? m2.fmt : null, width: 940, height: 280,
     });
-    const stage = document.getElementById("chart-sqlite-pg");
-    stage.innerHTML = svg;
-    bindTooltips(stage.querySelector("svg"), tooltips);
+    const frame = document.getElementById("chart-sqlite-pg");
+    frame.innerHTML = svg;
+    bindTooltips(frame.querySelector("svg"), tooltips);
     document.getElementById("c2-analysis").innerHTML = C2_NOTES[sc] || "";
   }
 
-  // Chart 3: 4 Databases comparison
   function renderChart3() {
-    const mode = presState.c3Mode;
-    const sc = presState.c3Scenario;
+    const sc = st.c3Scenario;
     const axis2 = document.getElementById("c3-axis2").value;
-    const m1 = METRIC_META.rps;
     const m2 = axis2 ? METRIC_META[axis2] : null;
-    const stage = document.getElementById("chart-dbs");
-    const noteEl = document.getElementById("c3-analysis");
+    const frame = document.getElementById("chart-dbs");
+    const cap = document.getElementById("c3-analysis");
 
-    if (mode === "compiled") {
-      const stacks = ["rust-poem", "go-stdlib"];
+    if (st.c3Mode === "compiled") {
       const dbs = [
-        { id: "sqlite", name: "SQLite (500m)", color: DB_MAP.sqlite.color },
+        { id: "sqlite", name: "SQLite 500m", color: DB_MAP.sqlite.color },
         { id: "postgres", name: "PostgreSQL 17", color: DB_MAP.postgres.color },
         { id: "mysql", name: "MySQL 8.4", color: DB_MAP.mysql.color },
       ];
-      const groups = stacks.map((st) => ({
-        label: STACK_MAP[st].name,
-        sublabel: "Loopback · 500m",
+      const groups = ["rust-poem", "go-stdlib"].map((s) => ({
+        label: STACK_MAP[s].name,
+        sublabel: "",
         bars: dbs.map((db) => {
-          const r = findRun(`${st}_${db.id}_loopback_500m`, sc);
-          return {
-            series: db.name,
-            value: r ? r.rps : 0,
-            display: r ? m1.fmt(r.rps) : "—",
-            v2: r && axis2 ? r[axis2] : null,
-            color: db.color,
-            ttHtml: r ? runTooltipHtml(r) : "",
-          };
+          const r = findRun(`${s}_${db.id}_loopback_500m`, sc);
+          return { series: db.name, value: r?.rps || 0, display: r ? METRIC_META.rps.fmt(r.rps) : "-", v2: r && axis2 ? r[axis2] : null, color: db.color, ttHtml: r ? runTooltipHtml(r) : "" };
         }),
       }));
-
       const { svg, tooltips } = buildGroupedDualAxisSVG({
-        groups,
-        seriesLegend: dbs,
-        y1Label: `RPS (${SCENARIO_MAP[sc].short})`,
-        y1Fmt: m1.fmt,
-        y2Label: m2 ? m2.label : null,
-        y2Fmt: m2 ? m2.fmt : null,
-        width: 920,
-        height: 300,
+        groups, seriesLegend: dbs, y1Label: `RPS (${SCENARIO_MAP[sc].short})`, y1Fmt: METRIC_META.rps.fmt,
+        y2Label: m2 ? m2.label : null, y2Fmt: m2 ? m2.fmt : null, width: 940, height: 275,
       });
-      stage.innerHTML = svg;
-      bindTooltips(stage.querySelector("svg"), tooltips);
-      noteEl.innerHTML =
-        `Entre os bancos cliente-servidor, <strong>PostgreSQL 17 venceu MySQL 8.4 em todos os 8 cenários</strong> sob 0.5 vCPU — chegando a <strong>5,2×</strong> em <code>crud_write</code> (1.164 vs 207 RPS no Rust) e <strong>2,4×</strong> em <code>csv_export</code> (3,4 vs 1,4 RPS), consumindo <strong>menos da metade da RAM</strong> (202–350 MB vs 581–728 MB). Ative o 2º eixo <em>RAM DB atual</em> para ver essa diferença de memória.`;
+      frame.innerHTML = svg;
+      bindTooltips(frame.querySelector("svg"), tooltips);
+      cap.innerHTML = `Postgres 17 venceu MySQL 8.4 nos 8 cenários sob 0.5 vCPU (até 5,2× em escrita) consumindo metade da RAM (202 a 350 MB vs 581 a 728 MB).`;
     } else {
-      // Express across SQLite, Postgres, MongoDB (all scenarios or selected scenario? Show selected scenario as clean horizontal bars OR all key scenarios!)
-      // Let's show all 3 DBs tested with Node Express for the selected scenario, PLUS note MySQL wasn't run on Express (run on NestJS/Go/Rust/Java).
       const runs = [
         findRun("node-express_sqlite_loopback_500m", sc),
         findRun("node-express_postgres_loopback_500m", sc),
         findRun("node-express-mongo_mongodb_loopback_500m", sc),
         findRun("node-nestjs_mysql_loopback_500m", sc),
       ].filter(Boolean);
-
-      const items = runs.map((r) => ({
-        id: r.label,
-        label: r.stack === "node-nestjs" ? "MySQL 8.4 (ref. NestJS)" : `${DB_MAP[r.db].name} (Express)`,
-        v1: r.rps,
-        v1Display: r.total_reqs === 0 ? "0 (timeout >20s)" : m1.fmt(r.rps),
-        v2: axis2 ? r[axis2] : null,
-        color: DB_MAP[r.db].color,
-        flagText: r.flags.includes("no_acid_tx") ? "⚠ sem ACID" : r.total_reqs === 0 ? "⚠ timeout" : "",
-        ttHtml: runTooltipHtml(r),
-      }));
-
       const { svg, tooltips } = buildHorizontalDualAxisSVG({
-        items,
-        m1Label: `Vazão Node.js em ${SCENARIO_MAP[sc].name} (RPS)`,
-        m1Fmt: m1.fmt,
+        items: runs.map((r) => ({
+          label: r.stack === "node-nestjs" ? "MySQL 8.4 (ref. NestJS)" : `${DB_MAP[r.db].name} (Express)`,
+          v1: r.rps,
+          v1Display: r.total_reqs === 0 ? "0 (timeout)" : METRIC_META.rps.fmt(r.rps),
+          v2: axis2 ? r[axis2] : null,
+          color: DB_MAP[r.db].color,
+          flagText: r.flags.includes("no_acid_tx") ? "(sem ACID)" : "",
+          ttHtml: runTooltipHtml(r),
+        })),
+        m1Label: `${SCENARIO_MAP[sc].short} (RPS)`,
+        m1Fmt: METRIC_META.rps.fmt,
         m2Label: m2 ? m2.label : null,
         m2Fmt: m2 ? m2.fmt : null,
-        width: 920,
-        rowHeight: 40,
+        width: 940,
+        rowHeight: 36,
       });
-      stage.innerHTML = svg;
-      bindTooltips(stage.querySelector("svg"), tooltips);
-      noteEl.innerHTML =
-        `No <strong>Node Express</strong>, <strong>MongoDB 8</strong> supera Postgres em <code>crud_write</code> (590 vs 574 RPS) e <code>tx_orders</code> (457 vs 410 RPS), mas cai <strong>7,8×</strong> abaixo do Postgres e <strong>29×</strong> abaixo do SQLite em <code>join_report</code> (16,1 RPS), <strong>4,8×</strong> abaixo em FTS (38,8 RPS) e dá <strong>timeout em csv_export</strong>. <em>(MySQL 8.4 exibido com NestJS como referência porque Express não foi testado contra MySQL.)</em>` +
-        (sc === "tx_orders" || sc === "io_in_tx"
-          ? `<div class="inline-warn"><strong>Ressalva:</strong> MongoDB 8 rodou em modo standalone (sem Replica Set) usando compensação manual em vez de transação ACID multi-documento.</div>`
-          : "");
+      frame.innerHTML = svg;
+      bindTooltips(frame.querySelector("svg"), tooltips);
+      cap.innerHTML = `MongoDB 8 passou Postgres em <code>crud_write</code> (590 vs 574 RPS), mas caiu para 16,1 RPS em <code>join_report</code>, 38,8 RPS em FTS e deu timeout no CSV. MySQL aparece via NestJS como referência.` +
+        (sc === "tx_orders" || sc === "io_in_tx" ? `<span class="warn-line">Ressalva: MongoDB rodou standalone, sem transação ACID multi-documento.</span>` : "");
     }
   }
 
-  // Chart 4: Framework Tax (Go stdlib vs Gin, Node Express vs NestJS)
   function renderChart4() {
-    const pair = presState.c4Pair;
-    const keyScenarios = ["crud_read", "crud_write", "fts_search", "tx_orders", "join_report", "io_in_tx"];
-    let aLabel, bLabel, aName, bName, aCol, bCol, note;
-
-    if (pair === "node-sqlite") {
-      aLabel = "node-express_sqlite_loopback_500m";
-      bLabel = "node-nestjs_sqlite_loopback_500m";
-      aName = "Express 5 (~52 MB)";
-      bName = "NestJS + TypeORM (~143 MB)";
-      aCol = "#84cc16";
-      bCol = "#ec4899";
-      note = "No SQLite, <strong>NestJS + TypeORM</strong> custa <strong>-49% em crud_read</strong> e <strong>-46% em crud_write</strong> com ~2,7× mais RAM, caindo para ~7–15% de diferença em queries mais pesadas.";
-    } else if (pair === "node-pg") {
-      aLabel = "node-express_postgres_loopback_500m";
-      bLabel = "node-nestjs_postgres_loopback_500m";
-      aName = "Express 5 (~53 MB)";
-      bName = "NestJS + TypeORM (~113 MB)";
-      aCol = "#84cc16";
-      bCol = "#ec4899";
-      note = "No Postgres, a penalidade do <strong>NestJS</strong> é pesada no CRUD simples (-43% a -53%), mas <strong>desaparece quando o banco vira o gargalo</strong> (chegou a superar ligeiramente Express em <code>tx_orders</code> e <code>join_report</code>).";
-    } else {
-      aLabel = "go-stdlib_sqlite_loopback_500m";
-      bLabel = "go-gin_sqlite_loopback_500m";
-      aName = "Go net/http (~45 MB)";
-      bName = "Go Gin (~48 MB)";
-      aCol = "#38bdf8";
-      bCol = "#06b6d4";
-      note = "<strong>Empate técnico</strong> (~1–6%) entre <code>net/http</code> e <code>Gin</code> em quase tudo. <div class='inline-warn'><strong>Ressalva:</strong> A queda de -34,7% do Gin em <code>fts_search</code> (109 vs 166 RPS) não vem da query SQL (código e driver são idênticos) e está marcada para reteste.</div>";
-    }
-
-    const groups = keyScenarios.map((sc) => {
-      const ra = findRun(aLabel, sc);
-      const rb = findRun(bLabel, sc);
-      const delta = ra && rb && ra.rps > 0 ? ((rb.rps - ra.rps) / ra.rps) * 100 : 0;
-      return {
-        label: SCENARIO_MAP[sc].short,
-        sublabel: `${delta >= 0 ? "+" : ""}${fmtNum(delta, 0)}%`,
-        bars: [
-          { series: aName, value: ra?.rps || 0, display: fmtNum(ra?.rps || 0, ra?.rps >= 100 ? 0 : 1), color: aCol, ttHtml: ra ? runTooltipHtml(ra) : "" },
-          { series: bName, value: rb?.rps || 0, display: fmtNum(rb?.rps || 0, rb?.rps >= 100 ? 0 : 1), color: bCol, ttHtml: rb ? runTooltipHtml(rb) : "" },
-        ],
-      };
-    });
-
-    const { svg, tooltips } = buildGroupedDualAxisSVG({
-      groups,
-      seriesLegend: [{ name: aName, color: aCol }, { name: bName, color: bCol }],
-      y1Label: "RPS (Loopback 500m)",
-      y1Fmt: METRIC_META.rps.fmt,
-      width: 560,
-      height: 290,
-    });
-    const stage = document.getElementById("chart-frameworks");
-    stage.innerHTML = svg;
-    bindTooltips(stage.querySelector("svg"), tooltips);
-    document.getElementById("c4-analysis").innerHTML = note;
-  }
-
-  // Chart 5: Java Cold vs Warm
-  function renderChart5() {
-    const db = presState.c5Db;
-    const scs = db === "postgres"
-      ? ["crud_read", "crud_write", "tx_orders", "io_in_tx", "fts_search", "join_report"]
-      : ["crud_read", "crud_write", "tx_orders", "io_in_tx"];
-
-    const coldLbl = `java-spring_${db}_loopback_500m`;
-    const warmLbl = `java-spring_${db}_loopback_500m_warm`;
+    const scs = ["crud_read", "crud_write", "fts_search", "tx_orders", "join_report", "io_in_tx"];
+    const cfg = {
+      "node-sqlite": ["node-express_sqlite_loopback_500m", "node-nestjs_sqlite_loopback_500m", "Express (52 MB)", "NestJS (143 MB)", "#84cc46", "#e066a6", "NestJS + TypeORM custa 46% a 49% menos RPS e 2,7× mais RAM no CRUD simples, diminuindo para 7% a 15% em queries pesadas."],
+      "node-pg": ["node-express_postgres_loopback_500m", "node-nestjs_postgres_loopback_500m", "Express (53 MB)", "NestJS (113 MB)", "#84cc46", "#e066a6", "No Postgres, o custo do NestJS aparece forte no CRUD (-43% a -53%), mas desaparece quando o banco vira gargalo."],
+      "go-sqlite": ["go-stdlib_sqlite_loopback_500m", "go-gin_sqlite_loopback_500m", "Go net/http", "Go Gin", "#45b3e8", "#26c0d3", "Empate técnico (1% a 6%). <span class='warn-line'>A queda de 34,7% do Gin em fts_search está marcada para reteste (SQL e driver idênticos).</span>"],
+    }[st.c4Pair];
 
     const groups = scs.map((sc) => {
-      const rc = findRun(coldLbl, sc);
-      const rw = findRun(warmLbl, sc);
-      const gain = rc && rw && rc.rps > 0 ? rw.rps / rc.rps : 0;
+      const ra = findRun(cfg[0], sc), rb = findRun(cfg[1], sc);
+      const d = ra && rb && ra.rps > 0 ? ((rb.rps - ra.rps) / ra.rps) * 100 : 0;
       return {
         label: SCENARIO_MAP[sc].short,
-        sublabel: gain ? `${fmtNum(gain, 2)}×` : "",
+        sublabel: `${d >= 0 ? "+" : ""}${fmtNum(d, 0)}%`,
         bars: [
-          { series: "JVM Fria", value: rc?.rps || 0, display: fmtNum(rc?.rps || 0, 0), color: "#94a3b8", ttHtml: rc ? runTooltipHtml(rc) : "" },
-          { series: "JVM Aquecida (warm)", value: rw?.rps || 0, display: fmtNum(rw?.rps || 0, 0), color: "#eab308", ttHtml: rw ? runTooltipHtml(rw) : "" },
+          { series: cfg[2], value: ra?.rps || 0, display: fmtNum(ra?.rps || 0, ra?.rps >= 100 ? 0 : 1), color: cfg[4], ttHtml: ra ? runTooltipHtml(ra) : "" },
+          { series: cfg[3], value: rb?.rps || 0, display: fmtNum(rb?.rps || 0, rb?.rps >= 100 ? 0 : 1), color: cfg[5], ttHtml: rb ? runTooltipHtml(rb) : "" },
         ],
       };
     });
-
     const { svg, tooltips } = buildGroupedDualAxisSVG({
-      groups,
-      seriesLegend: [{ name: "JVM Fria (5–15s)", color: "#94a3b8" }, { name: "JVM Aquecida (steady-state)", color: "#eab308" }],
-      y1Label: `RPS (${db === "postgres" ? "PostgreSQL 17" : "MySQL 8.4"})`,
-      y1Fmt: METRIC_META.rps.fmt,
-      width: 560,
-      height: 290,
+      groups, seriesLegend: [{ name: cfg[2], color: cfg[4] }, { name: cfg[3], color: cfg[5] }],
+      y1Label: "RPS (500m)", y1Fmt: METRIC_META.rps.fmt, width: 540, height: 265,
     });
-    const stage = document.getElementById("chart-java-warm");
-    stage.innerHTML = svg;
-    bindTooltips(stage.querySelector("svg"), tooltips);
+    const frame = document.getElementById("chart-frameworks");
+    frame.innerHTML = svg;
+    bindTooltips(frame.querySelector("svg"), tooltips);
+    document.getElementById("c4-analysis").innerHTML = cfg[6];
+  }
+
+  function renderChart5() {
+    const db = st.c5Db;
+    const scs = db === "postgres" ? ["crud_read", "crud_write", "tx_orders", "io_in_tx", "fts_search", "join_report"] : ["crud_read", "crud_write", "tx_orders", "io_in_tx"];
+    const groups = scs.map((sc) => {
+      const rc = findRun(`java-spring_${db}_loopback_500m`, sc);
+      const rw = findRun(`java-spring_${db}_loopback_500m_warm`, sc);
+      return {
+        label: SCENARIO_MAP[sc].short,
+        sublabel: rc && rw ? `${fmtNum(rw.rps / rc.rps, 2)}×` : "",
+        bars: [
+          { series: "Fria", value: rc?.rps || 0, display: fmtNum(rc?.rps || 0, 0), color: "#647084", ttHtml: rc ? runTooltipHtml(rc) : "" },
+          { series: "Warm", value: rw?.rps || 0, display: fmtNum(rw?.rps || 0, 0), color: "#e5b83b", ttHtml: rw ? runTooltipHtml(rw) : "" },
+        ],
+      };
+    });
+    const { svg, tooltips } = buildGroupedDualAxisSVG({
+      groups, seriesLegend: [{ name: "JVM fria", color: "#647084" }, { name: "JVM aquecida", color: "#e5b83b" }],
+      y1Label: `RPS (${db})`, y1Fmt: METRIC_META.rps.fmt, width: 540, height: 265,
+    });
+    const frame = document.getElementById("chart-java-warm");
+    frame.innerHTML = svg;
+    bindTooltips(frame.querySelector("svg"), tooltips);
     document.getElementById("c5-analysis").innerHTML =
       db === "postgres"
-        ? "Sob <code>500m</code>, o C2 JIT leva 20–40s de tráfego ativo para otimizar o código — gerando salto de <strong>5,36× em crud_read</strong> (174 → 931 RPS) e <strong>4,31× em crud_write</strong>. Depois de aquecido, Java empata com Express em escrita e lidera o <code>join_report</code> no Postgres (139,4 RPS), usando ~397 MB de RAM."
-        : "No MySQL 8.4, o salto chega a <strong>4,96× em crud_read</strong> (110 → 547 RPS) e <strong>2,04× em tx_orders</strong> (146 → 299 RPS). <em>Nota: em MySQL warm foram re-medidos apenas os 4 cenários mais sensíveis ao JIT.</em>";
+        ? "Em 500m, o C2 JIT leva 20 a 40s para compilar as rotas quentes, causando salto de 5,36× em <code>crud_read</code> (174 para 931 RPS) e 4,31× em <code>crud_write</code>."
+        : "No MySQL, o ganho após aquecimento chega a 4,96× em <code>crud_read</code> (110 para 547 RPS). Apenas os 4 cenários sensíveis ao JIT foram re-medidos.";
   }
 
-  // Chart 6: Real Network
   function renderChart6() {
     const sc = document.getElementById("c6-scenario").value;
-    const showAxis2 = document.getElementById("c6-axis2").checked;
+    const show2 = document.getElementById("c6-axis2").checked;
     const targets = [
-      { key: "rust-poem_sqlite", name: "Rust · SQLite" },
-      { key: "go-stdlib_sqlite", name: "Go · SQLite" },
-      { key: "node-express_sqlite", name: "Express · SQLite" },
-      { key: "go-stdlib_postgres", name: "Go · Postgres" },
-      { key: "java-spring_postgres", name: "Java · PG (frio TS)" },
+      ["rust-poem_sqlite", "Rust SQLite"],
+      ["go-stdlib_sqlite", "Go SQLite"],
+      ["node-express_sqlite", "Express SQLite"],
+      ["go-stdlib_postgres", "Go PG"],
+      ["java-spring_postgres", "Java PG"],
     ];
     const nets = [
-      { id: "loopback", name: "Loopback (<1ms)", color: "#60a5fa" },
-      { id: "tailscale", name: "Tailscale (~23ms)", color: "#34d399" },
-      { id: "wan-cf", name: "WAN + CF (~166ms)", color: "#f59e0b" },
+      { id: "loopback", name: "Loopback", color: "#5b9cf6" },
+      { id: "tailscale", name: "Tailscale (~23ms)", color: "#34c78e" },
+      { id: "wan-cf", name: "WAN (~166ms)", color: "#e5a03b" },
     ];
-
-    const groups = targets
-      .map((t) => {
-        const bars = nets
-          .map((n) => {
-            // For Java loopback, prefer warm if exists so comparison shows true impact
-            let r = findRun(`${t.key}_${n.id}_500m`, sc);
-            if (t.key === "java-spring_postgres" && n.id === "loopback") {
-              r = findRun(`java-spring_postgres_loopback_500m_warm`, sc) || r;
-            }
-            if (!r) return null;
-            return {
-              series: n.name,
-              value: r.rps,
-              display: fmtNum(r.rps, r.rps >= 100 ? 0 : 1),
-              v2: showAxis2 ? r.api_cores : null,
-              color: n.color,
-              ttHtml: runTooltipHtml(r),
-            };
-          })
-          .filter(Boolean);
-        return { label: t.name, sublabel: "", bars };
-      })
-      .filter((g) => g.bars.length > 0);
+    const groups = targets.map(([k, name]) => ({
+      label: name,
+      sublabel: "",
+      bars: nets.map((n) => {
+        let r = findRun(`${k}_${n.id}_500m`, sc);
+        if (k === "java-spring_postgres" && n.id === "loopback") r = findRun("java-spring_postgres_loopback_500m_warm", sc) || r;
+        return r ? { series: n.name, value: r.rps, display: fmtNum(r.rps, r.rps >= 100 ? 0 : 1), v2: show2 ? r.api_cores : null, color: n.color, ttHtml: runTooltipHtml(r) } : null;
+      }).filter(Boolean),
+    })).filter((g) => g.bars.length);
 
     const { svg, tooltips } = buildGroupedDualAxisSVG({
-      groups,
-      seriesLegend: nets,
-      y1Label: `RPS (${SCENARIO_MAP[sc].short})`,
-      y1Fmt: METRIC_META.rps.fmt,
-      y2Label: showAxis2 ? "CPU API (cores)" : null,
-      y2Fmt: showAxis2 ? (v) => fmtNum(v, 2) : null,
-      width: 560,
-      height: 290,
+      groups, seriesLegend: nets, y1Label: `RPS (${SCENARIO_MAP[sc].short})`, y1Fmt: METRIC_META.rps.fmt,
+      y2Label: show2 ? "API cores" : null, y2Fmt: show2 ? (v) => fmtNum(v, 2) : null, width: 540, height: 265,
     });
-    const stage = document.getElementById("chart-network");
-    stage.innerHTML = svg;
-    bindTooltips(stage.querySelector("svg"), tooltips);
+    const frame = document.getElementById("chart-network");
+    frame.innerHTML = svg;
+    bindTooltips(frame.querySelector("svg"), tooltips);
 
-    let note = "";
-    if (sc === "crud_read") {
-      note = "No Tailscale (~23 ms RTT), a Lei de Little (<code>32 / 0,023s ≈ 1.390 RPS</code>) nivela Rust (1.343), Go (1.328) e Express (1.191). Mas olhe os pontos rosa do 2º eixo: <strong>Rust usa 0,253 cores vs 0,421 do Express (-40% CPU)</strong>! Em Java no Tailscale (185 RPS), o RTT alto reduziu o volume de warmup e manteve a JVM fria.";
-    } else if (sc === "csv_export") {
-      note = "<div class='inline-warn'><strong>Achado de segurança/cache:</strong> Em <code>wan-cf</code>, a Cloudflare fez <strong>cache automático do .csv</strong> na borda, entregando 5,6–5,8 RPS (34 MB/s) com ~0% de CPU na origem! Em produção, sempre envie <code>Cache-Control: private, no-store</code> em exports dinâmicos.</div>";
-    } else if (sc === "image_upload") {
-      note = "Em uploads de 256 KB pelo Tailscale, todas as stacks convergem para <strong>44–45 RPS</strong> (~11,5 MB/s ≈ teto de ~92 Mbps do link de upload), independentemente da linguagem.";
-    } else if (sc === "io_in_tx") {
-      note = "Mesmo sob 166 ms de latência WAN, o gargalo de lock global do SQLite mantém Rust travado em <strong>35,4 RPS</strong> (p50 = 645 ms), enquanto Go + Postgres chega a <strong>112 RPS</strong> (p50 = 200 ms).";
-    } else {
-      note = "Quando a consulta fica pesada no servidor (<code>join_report</code>, <code>fts_search</code>), o Tailscale quase não reduz o RPS do SQLite — o limite continua sendo a CPU do servidor, não a rede.";
-    }
-    document.getElementById("c6-analysis").innerHTML = note;
+    const notes = {
+      crud_read: "Em 23 ms de RTT, Rust (1.343), Go (1.328) e Express (1.191) encostam no limite de concorrência, mas Rust usa 0,253 cores contra 0,421 do Express (-40% CPU). Java no Tailscale rodou frio.",
+      csv_export: "<span class='warn-line'>Cloudflare cacheou .csv automaticamente em WAN (5,6 a 5,8 RPS com ~0% CPU na origem). Sempre envie Cache-Control: no-store.</span>",
+      image_upload: "No Tailscale, todas as stacks convergem para 44 a 45 RPS (~92 Mbps de uplink).",
+      io_in_tx: "Mesmo com 166 ms na WAN, SQLite segue travado em 35,4 RPS enquanto Go + Postgres entrega 112 RPS.",
+    };
+    document.getElementById("c6-analysis").innerHTML = notes[sc] || "Em consultas pesadas (join, FTS), o gargalo continua na CPU do servidor e o Tailscale quase não reduz o RPS.";
   }
 
-  // Chart 7: Postgres Plain vs TLS
   function renderChart7() {
-    const showAxis2 = document.getElementById("c7-axis2").checked;
+    const show2 = document.getElementById("c7-axis2").checked;
     const scs = ["crud_read", "crud_write", "tx_orders", "join_report", "csv_export"];
-
     const groups = scs.map((sc) => {
       const rp = findRun("go-stdlib_postgres_loopback_500m", sc);
       const rt = findRun("go-stdlib_postgres-tls_loopback_500m", sc);
-      const rpsDelta = rp && rt ? ((rt.rps - rp.rps) / rp.rps) * 100 : 0;
-      const cpuDelta = rp && rt ? ((rt.total_cpu_us_per_req - rp.total_cpu_us_per_req) / rp.total_cpu_us_per_req) * 100 : 0;
+      const dr = ((rt.rps - rp.rps) / rp.rps) * 100;
+      const dc = ((rt.total_cpu_us_per_req - rp.total_cpu_us_per_req) / rp.total_cpu_us_per_req) * 100;
       return {
         label: SCENARIO_MAP[sc].short,
-        sublabel: `${fmtNum(rpsDelta, 1)}% RPS`,
+        sublabel: `${fmtNum(dr, 1)}%`,
         bars: [
-          { series: "Plain (disable)", value: rp.rps, display: fmtNum(rp.rps, rp.rps >= 100 ? 0 : 1), color: "#34d399", v2: null, ttHtml: runTooltipHtml(rp) },
-          {
-            series: "TLS (require)",
-            value: rt.rps,
-            display: fmtNum(rt.rps, rt.rps >= 100 ? 0 : 1),
-            color: "#38bdf8",
-            v2: showAxis2 ? cpuDelta : null,
-            ttHtml: runTooltipHtml(rt, [["Delta RPS", `${fmtNum(rpsDelta, 1)}%`], ["Delta CPU/req", `+${fmtNum(cpuDelta, 1)}%`]]),
-          },
+          { series: "Plain", value: rp.rps, display: fmtNum(rp.rps, rp.rps >= 100 ? 0 : 1), color: "#34c78e", ttHtml: runTooltipHtml(rp) },
+          { series: "TLS", value: rt.rps, display: fmtNum(rt.rps, rt.rps >= 100 ? 0 : 1), color: "#45b3e8", v2: show2 ? dc : null, ttHtml: runTooltipHtml(rt, [["Delta RPS", `${fmtNum(dr, 1)}%`], ["Delta CPU", `+${fmtNum(dc, 1)}%`]]) },
         ],
       };
     });
-
     const { svg, tooltips } = buildGroupedDualAxisSVG({
-      groups,
-      seriesLegend: [{ name: "Plain (sslmode=disable)", color: "#34d399" }, { name: "TLS (sslmode=require)", color: "#38bdf8" }],
-      y1Label: "RPS (Go + Postgres 17)",
-      y1Fmt: METRIC_META.rps.fmt,
-      y2Label: showAxis2 ? "Aumento CPU/req (%)" : null,
-      y2Fmt: showAxis2 ? (v) => `+${fmtNum(v, 0)}%` : null,
-      width: 560,
-      height: 290,
+      groups, seriesLegend: [{ name: "Plain (disable)", color: "#34c78e" }, { name: "TLS (require)", color: "#45b3e8" }],
+      y1Label: "RPS (Go + PG)", y1Fmt: METRIC_META.rps.fmt,
+      y2Label: show2 ? "Delta CPU (%)" : null, y2Fmt: show2 ? (v) => `+${fmtNum(v, 0)}%` : null, width: 540, height: 265,
     });
-    const stage = document.getElementById("chart-tls");
-    stage.innerHTML = svg;
-    bindTooltips(stage.querySelector("svg"), tooltips);
-    document.getElementById("c7-analysis").innerHTML =
-      "Mesmo com conexões persistentes no pool (sem novo handshake TLS por requisição), a criptografia AES-GCM custou <strong>-12,8% em crud_read (+23,3% CPU/req)</strong> e <strong>-20,0% em tx_orders (+20,1% CPU/req)</strong>, onde há múltiplos round-trips por transação. Em queries pesadas ou streaming (<code>join_report</code>, <code>csv_export</code>), o impacto caiu para apenas <strong>-4% a -5%</strong>.";
+    const frame = document.getElementById("chart-tls");
+    frame.innerHTML = svg;
+    bindTooltips(frame.querySelector("svg"), tooltips);
+    document.getElementById("c7-analysis").innerHTML = "Com pool persistente em ARM64, AES-GCM custou -12,8% em leitura (+23,3% CPU/req) e -20,0% em transações (+20,1% CPU/req), caindo para -4% a -5% em join e CSV.";
   }
 
-  // ---------- Tab 2: Interactive Explorer ----------
-  const expState = {
-    dbs: new Set(DBS.map((d) => d.id)),
-  };
-
+  // ---------- Explorer (Tab 2) ----------
+  const expDbs = new Set(DBS.map((d) => d.id));
   function initExplorer() {
-    const scSel = document.getElementById("exp-scenario");
-    scSel.innerHTML = SCENARIOS.map((s) => `<option value="${s.id}">${escHtml(s.name)} (${s.id})</option>`).join("");
-
-    const dbChips = document.getElementById("exp-db-chips");
-    dbChips.innerHTML = DBS.map(
-      (d) => `<label class="toggle-chip">
-        <input type="checkbox" value="${d.id}" checked />
-        <span class="color-dot" style="background:${d.color}"></span>
-        <span>${escHtml(d.name.replace(" (WAL)", "").replace(" (Bônus)", ""))}</span>
-      </label>`
-    ).join("");
-    dbChips.querySelectorAll("input").forEach((inp) => {
-      inp.addEventListener("change", () => {
-        if (inp.checked) expState.dbs.add(inp.value);
-        else expState.dbs.delete(inp.value);
-        renderExplorer();
-      });
-    });
-
-    [
-      "exp-scenario", "exp-net", "exp-cpu", "exp-metric1", "exp-metric2",
-      "exp-sort", "exp-hide-cold", "exp-hide-cdn",
-      "exp-scatter-x", "exp-scatter-y", "exp-scatter-log",
-    ].forEach((id) => {
-      document.getElementById(id).addEventListener("change", renderExplorer);
-    });
+    document.getElementById("exp-scenario").innerHTML = SCENARIOS.map((s) => `<option value="${s.id}">${escHtml(s.short)} (${s.id})</option>`).join("");
+    const chips = document.getElementById("exp-db-chips");
+    chips.innerHTML = DBS.map((d) => `<label class="ctrl-check"><input type="checkbox" value="${d.id}" checked /><span class="dot" style="background:${d.color}"></span><span>${escHtml(d.name.replace(" (WAL)", ""))}</span></label>`).join("");
+    chips.querySelectorAll("input").forEach((inp) => inp.addEventListener("change", () => {
+      if (inp.checked) expDbs.add(inp.value); else expDbs.delete(inp.value);
+      renderExplorer();
+    }));
+    ["exp-scenario", "exp-net", "exp-cpu", "exp-metric1", "exp-metric2", "exp-sort", "exp-hide-cold", "exp-hide-cdn", "exp-scatter-x", "exp-scatter-y", "exp-scatter-log"]
+      .forEach((id) => document.getElementById(id).addEventListener("change", renderExplorer));
   }
 
   function renderExplorer() {
@@ -1193,7 +825,7 @@
     const hideCold = document.getElementById("exp-hide-cold").checked;
     const hideCdn = document.getElementById("exp-hide-cdn").checked;
 
-    let rows = RUNS.filter((r) => r.scenario === sc && expState.dbs.has(r.db));
+    let rows = RUNS.filter((r) => r.scenario === sc && expDbs.has(r.db));
     if (net !== "all") rows = rows.filter((r) => r.net === net);
     if (cpu !== "all") rows = rows.filter((r) => r.cpu_limit === cpu);
     if (hideCold) rows = rows.filter((r) => !r.flags.includes("jvm_cold"));
@@ -1201,138 +833,80 @@
 
     rows.sort((a, b) => {
       if (sortDir === "name") return shortConfigName(a).localeCompare(shortConfigName(b));
-      const va = a[m1Key] ?? -1;
-      const vb = b[m1Key] ?? -1;
-      return sortDir === "desc" ? vb - va : va - vb;
+      return sortDir === "desc" ? (b[m1Key] ?? -1) - (a[m1Key] ?? -1) : (a[m1Key] ?? -1) - (b[m1Key] ?? -1);
     });
 
-    const m1 = METRIC_META[m1Key];
-    const m2 = m2Key ? METRIC_META[m2Key] : null;
-
-    document.getElementById("exp-bar-title").textContent = `${SCENARIO_MAP[sc].name} — ${m1.label}${m2 ? " × " + m2.label : ""}`;
-    document.getElementById("exp-bar-sub").textContent = `${rows.length} configurações exibidas · clique ou passe o mouse sobre qualquer barra ou marcador para ver telemetria completa.`;
+    const m1 = METRIC_META[m1Key], m2 = m2Key ? METRIC_META[m2Key] : null;
+    document.getElementById("exp-bar-title").textContent = `${SCENARIO_MAP[sc].short}: ${m1.label}${m2 ? " × " + m2.label : ""} (${rows.length})`;
     document.getElementById("exp-bar-legend").innerHTML =
-      DBS.filter((d) => expState.dbs.has(d.id))
-        .map((d) => `<span class="legend-item"><span class="legend-swatch" style="background:${d.color}"></span>${escHtml(d.name.replace(" (WAL)", "").replace(" (Bônus)", ""))}</span>`)
-        .join("") +
-      (m2 ? `<span class="legend-item"><span class="legend-dot" style="background:var(--axis2)"></span>${escHtml(m2.label)}</span>` : "");
+      DBS.filter((d) => expDbs.has(d.id)).map((d) => `<span class="legend-item"><span class="swatch" style="background:${d.color}"></span>${escHtml(d.name.replace(" (WAL)", ""))}</span>`).join("") +
+      (m2 ? `<span class="legend-item"><span class="dot" style="background:var(--axis2)"></span>${escHtml(m2.label)}</span>` : "");
 
-    const items = rows.map((r) => ({
-      id: r.label,
-      label: shortConfigName(r),
-      v1: r[m1Key] ?? 0,
-      v1Display: r[m1Key] == null ? "N/A" : m1.fmt(r[m1Key]),
-      v2: m2Key ? r[m2Key] : null,
-      color: DB_MAP[r.db]?.color || "#60a5fa",
-      flagText: r.total_reqs === 0 ? "⚠ timeout" : r.flags.includes("cdn_cached") ? "⚠ CDN" : "",
-      ttHtml: runTooltipHtml(r),
-    }));
-
-    const barRes = buildHorizontalDualAxisSVG({
-      items,
-      m1Label: m1.label,
-      m1Fmt: m1.fmt,
-      m2Label: m2 ? m2.label : null,
-      m2Fmt: m2 ? m2.fmt : null,
-      width: 960,
-      rowHeight: 31,
+    const bar = buildHorizontalDualAxisSVG({
+      items: rows.map((r) => ({
+        label: shortConfigName(r),
+        v1: r[m1Key] ?? 0,
+        v1Display: r[m1Key] == null ? "N/A" : m1.fmt(r[m1Key]),
+        v2: m2Key ? r[m2Key] : null,
+        color: DB_MAP[r.db]?.color || "#5b9cf6",
+        flagText: r.total_reqs === 0 ? "(timeout)" : r.flags.includes("cdn_cached") ? "(CDN)" : "",
+        ttHtml: runTooltipHtml(r),
+      })),
+      m1Label: m1.label, m1Fmt: m1.fmt, m2Label: m2 ? m2.label : null, m2Fmt: m2 ? m2.fmt : null,
     });
-    const barStage = document.getElementById("chart-explorer-bar");
-    barStage.innerHTML = barRes.svg;
-    if (barStage.querySelector("svg")) bindTooltips(barStage.querySelector("svg"), barRes.tooltips);
+    const bFrame = document.getElementById("chart-explorer-bar");
+    bFrame.innerHTML = bar.svg;
+    bindTooltips(bFrame.querySelector("svg"), bar.tooltips);
 
-    // Scatter plot
     const sxKey = document.getElementById("exp-scatter-x").value;
     const syKey = document.getElementById("exp-scatter-y").value;
     const logX = document.getElementById("exp-scatter-log").checked;
-    const mx = METRIC_META[sxKey];
-    const my = METRIC_META[syKey];
-
-    const scatterRes = buildScatterSVG({
+    const mx = METRIC_META[sxKey], my = METRIC_META[syKey];
+    const scat = buildScatterSVG({
       points: rows.map((r) => ({
-        x: r[sxKey],
-        y: r[syKey],
-        color: DB_MAP[r.db]?.color || "#60a5fa",
+        x: r[sxKey], y: r[syKey], color: DB_MAP[r.db]?.color || "#5b9cf6",
         shortLabel: `${STACK_MAP[r.stack]?.short || r.stack} (${r.db}${r.cpu_limit === "1000m" ? " 1k" : ""})`,
         ttHtml: runTooltipHtml(r),
       })),
-      xLabel: mx.label,
-      yLabel: my.label,
-      xFmt: mx.fmt,
-      yFmt: my.fmt,
-      logX,
-      width: 960,
-      height: 350,
+      xLabel: mx.label, yLabel: my.label, xFmt: mx.fmt, yFmt: my.fmt, logX,
     });
-    const scStage = document.getElementById("chart-explorer-scatter");
-    scStage.innerHTML = scatterRes.svg;
-    if (scStage.querySelector("svg")) bindTooltips(scStage.querySelector("svg"), scatterRes.tooltips);
+    const sFrame = document.getElementById("chart-explorer-scatter");
+    sFrame.innerHTML = scat.svg;
+    bindTooltips(sFrame.querySelector("svg"), scat.tooltips);
   }
 
-  // ---------- Tab 3: All 213 Data Table ----------
-  const tableState = {
-    sortCol: "rps",
-    sortDir: "desc",
-    expandedKey: null,
-  };
+  // ---------- Data Table (Tab 3) ----------
+  const tbl = { col: "rps", dir: "desc", expanded: null };
 
   function initDataTab() {
-    const fillSelect = (id, opts) => {
+    const fill = (id, pairs) => {
       const sel = document.getElementById(id);
-      opts.forEach(([val, txt]) => {
-        const o = document.createElement("option");
-        o.value = val;
-        o.textContent = txt;
-        sel.appendChild(o);
-      });
+      pairs.forEach(([v, t]) => { const o = document.createElement("option"); o.value = v; o.textContent = t; sel.appendChild(o); });
     };
-    fillSelect("data-scenario", SCENARIOS.map((s) => [s.id, `${s.short} (${s.id})`]));
-    fillSelect("data-db", DBS.map((d) => [d.id, d.name]));
-    fillSelect("data-stack", STACKS.map((s) => [s.id, s.short]));
-    fillSelect("data-net", NETWORKS.map((n) => [n.id, n.name]));
+    fill("data-scenario", SCENARIOS.map((s) => [s.id, s.short]));
+    fill("data-db", DBS.map((d) => [d.id, d.name]));
+    fill("data-stack", STACKS.map((s) => [s.id, s.short]));
+    fill("data-net", NETWORKS.map((n) => [n.id, n.name]));
 
     ["data-search", "data-scenario", "data-db", "data-stack", "data-net", "data-cpu", "data-only-flagged"].forEach((id) => {
-      const el = document.getElementById(id);
-      el.addEventListener(id === "data-search" ? "input" : "change", renderDataTable);
+      document.getElementById(id).addEventListener(id === "data-search" ? "input" : "change", renderDataTable);
     });
-
     document.getElementById("btn-reset-filters").addEventListener("click", () => {
-      document.getElementById("data-search").value = "";
-      document.getElementById("data-scenario").value = "";
-      document.getElementById("data-db").value = "";
-      document.getElementById("data-stack").value = "";
-      document.getElementById("data-net").value = "";
-      document.getElementById("data-cpu").value = "";
+      ["data-search", "data-scenario", "data-db", "data-stack", "data-net", "data-cpu"].forEach((id) => (document.getElementById(id).value = ""));
       document.getElementById("data-only-flagged").checked = false;
       renderDataTable();
     });
-
     document.getElementById("btn-export-csv").addEventListener("click", () => {
       const rows = getFilteredRows();
-      const cols = [
-        "label", "stack", "db", "net", "cpu_limit", "warm", "scenario", "concurrency",
-        "duration_sec", "window_sec", "total_reqs", "success_reqs", "error_reqs",
-        "rps", "mb_per_sec", "mean_ms", "p50_ms", "p90_ms", "p95_ms", "p99_ms", "max_ms",
-        "api_cores", "api_throttled_pct", "api_cpu_us_per_req", "api_mem_cur_mb", "api_mem_peak_mb",
-        "db_cores", "db_throttled_pct", "db_cpu_us_per_req", "db_mem_cur_mb", "db_mem_peak_mb",
-        "total_cpu_us_per_req", "vm_cpu_pct",
-      ];
-      const csv = [
-        cols.join(","),
-        ...rows.map((r) => cols.map((c) => (r[c] === null || r[c] === undefined ? "" : String(r[c]))).join(",")),
-      ].join("\n");
-      downloadBlob(csv, "manybench-dados-filtrados.csv", "text/csv;charset=utf-8");
+      const cols = ["label", "stack", "db", "net", "cpu_limit", "warm", "scenario", "concurrency", "duration_sec", "window_sec", "total_reqs", "success_reqs", "error_reqs", "rps", "mb_per_sec", "mean_ms", "p50_ms", "p90_ms", "p95_ms", "p99_ms", "max_ms", "api_cores", "api_throttled_pct", "api_cpu_us_per_req", "api_mem_cur_mb", "api_mem_peak_mb", "db_cores", "db_throttled_pct", "db_cpu_us_per_req", "db_mem_cur_mb", "db_mem_peak_mb", "total_cpu_us_per_req", "vm_cpu_pct"];
+      const csv = [cols.join(","), ...rows.map((r) => cols.map((c) => (r[c] == null ? "" : String(r[c]))).join(","))].join("\n");
+      downloadBlob(csv, "manybench-dados.csv", "text/csv;charset=utf-8");
     });
-
     document.querySelectorAll("#all-data-table thead th[data-sort]").forEach((th) => {
       th.addEventListener("click", () => {
         const col = th.getAttribute("data-sort");
-        if (tableState.sortCol === col) {
-          tableState.sortDir = tableState.sortDir === "desc" ? "asc" : "desc";
-        } else {
-          tableState.sortCol = col;
-          tableState.sortDir = ["label", "scenario", "db", "net", "cpu_limit"].includes(col) ? "asc" : "desc";
-        }
+        if (tbl.col === col) tbl.dir = tbl.dir === "desc" ? "asc" : "desc";
+        else { tbl.col = col; tbl.dir = ["label", "scenario", "db", "net", "cpu_limit"].includes(col) ? "asc" : "desc"; }
         renderDataTable();
       });
     });
@@ -1342,149 +916,116 @@
     const q = document.getElementById("data-search").value.trim().toLowerCase();
     const sc = document.getElementById("data-scenario").value;
     const db = document.getElementById("data-db").value;
-    const st = document.getElementById("data-stack").value;
+    const stFilter = document.getElementById("data-stack").value;
     const net = document.getElementById("data-net").value;
     const cpu = document.getElementById("data-cpu").value;
     const flagged = document.getElementById("data-only-flagged").checked;
-
     return RUNS.filter((r) => {
       if (sc && r.scenario !== sc) return false;
       if (db && r.db !== db) return false;
-      if (st && r.stack !== st) return false;
+      if (stFilter && r.stack !== stFilter) return false;
       if (net && r.net !== net) return false;
       if (cpu && r.cpu_limit !== cpu) return false;
-      if (flagged && r.flags.length === 0) return false;
-      if (q) {
-        const hay = `${r.label} ${r.stack} ${r.db} ${r.net} ${r.scenario} ${SCENARIO_MAP[r.scenario]?.name || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
+      if (flagged && !r.flags.length) return false;
+      if (q && !`${r.label} ${r.stack} ${r.db} ${r.net} ${r.scenario}`.toLowerCase().includes(q)) return false;
       return true;
     });
   }
 
   function renderDataTable() {
     const rows = getFilteredRows();
-    const { sortCol, sortDir } = tableState;
     rows.sort((a, b) => {
-      const va = a[sortCol];
-      const vb = b[sortCol];
+      const va = a[tbl.col], vb = b[tbl.col];
       if (typeof va === "string" || typeof vb === "string") {
-        const cmp = String(va || "").localeCompare(String(vb || ""));
-        return sortDir === "asc" ? cmp : -cmp;
+        const c = String(va || "").localeCompare(String(vb || ""));
+        return tbl.dir === "asc" ? c : -c;
       }
-      const na = va == null ? -1 : va;
-      const nb = vb == null ? -1 : vb;
-      return sortDir === "asc" ? na - nb : nb - na;
+      return tbl.dir === "asc" ? (va ?? -1) - (vb ?? -1) : (vb ?? -1) - (va ?? -1);
     });
 
-    document.getElementById("data-count-label").textContent = `Exibindo ${rows.length} de ${RUNS.length} execuções`;
-
+    document.getElementById("data-count-label").textContent = `${rows.length} de ${RUNS.length}`;
     document.querySelectorAll("#all-data-table thead th[data-sort]").forEach((th) => {
       th.classList.remove("sorted-asc", "sorted-desc");
-      if (th.getAttribute("data-sort") === sortCol) {
-        th.classList.add(sortDir === "asc" ? "sorted-asc" : "sorted-desc");
+      if (th.getAttribute("data-sort") === tbl.col) th.classList.add(tbl.dir === "asc" ? "sorted-asc" : "sorted-desc");
+    });
+
+    const out = [];
+    rows.forEach((r) => {
+      const key = `${r.label}::${r.scenario}`;
+      const exp = tbl.expanded === key;
+      const flagsHtml = r.flags.map((f) => `<span class="flag-text ${FLAG_LABELS[f]?.danger ? "danger" : ""}" title="${escHtml(FLAG_LABELS[f]?.desc || "")}">${escHtml(FLAG_LABELS[f]?.text || f)}</span>`).join("");
+
+      out.push(`<tr class="data-row ${exp ? "expanded" : ""}" data-key="${escHtml(key)}">
+        <td><strong>${escHtml(r.label)}</strong></td>
+        <td class="mono">${escHtml(r.scenario)}</td>
+        <td><span class="dot" style="background:${DB_MAP[r.db]?.color || "#5b9cf6"};margin-right:6px"></span>${escHtml(r.db)}</td>
+        <td>${escHtml(r.net)}</td>
+        <td class="mono">${escHtml(r.cpu_limit)}</td>
+        <td class="num"><strong>${r.total_reqs === 0 ? "0" : fmtNum(r.rps, r.rps >= 100 ? 1 : 2)}</strong></td>
+        <td class="num">${r.total_reqs === 0 ? "-" : fmtNum(r.p50_ms, 1)}</td>
+        <td class="num">${r.total_reqs === 0 ? "-" : fmtNum(r.p99_ms, 1)}</td>
+        <td class="num">${r.total_cpu_us_per_req == null ? "N/A" : fmtCpuUs(r.total_cpu_us_per_req)}</td>
+        <td class="num">${fmtNum(r.api_cores, 3)}</td>
+        <td class="num">${r.db_cores > 0 ? fmtNum(r.db_cores, 3) : "-"}</td>
+        <td class="num">${fmtNum(r.api_mem_cur_mb, 1)}</td>
+        <td class="num">${r.db_mem_cur_mb > 0 ? fmtNum(r.db_mem_cur_mb, 0) : "-"}</td>
+        <td class="num">${fmtNum(r.vm_cpu_pct, 1)}%</td>
+        <td>${flagsHtml || '<span class="cell-dim">-</span>'}</td>
+      </tr>`);
+
+      if (exp) {
+        const statuses = Object.entries(r.status_counts || {}).map(([k, v]) => `${k}: ${fmtInt(v)}`).join(", ") || "0";
+        out.push(`<tr class="detail-row"><td colspan="15">
+          <div class="detail-strip">
+            <div class="detail-group">
+              <div class="detail-group-title">Latência e carga</div>
+              <div class="detail-kv"><span>Reqs (ok/err)</span><span>${fmtInt(r.success_reqs)} / ${fmtInt(r.error_reqs)}</span></div>
+              <div class="detail-kv"><span>Média / p50 / p90</span><span>${fmtNum(r.mean_ms, 1)} / ${fmtNum(r.p50_ms, 1)} / ${fmtNum(r.p90_ms, 1)} ms</span></div>
+              <div class="detail-kv"><span>p95 / p99 / máx</span><span>${fmtNum(r.p95_ms, 1)} / ${fmtNum(r.p99_ms, 1)} / ${fmtNum(r.max_ms, 1)} ms</span></div>
+              <div class="detail-kv"><span>Throughput</span><span>${fmtNum(r.mb_per_sec, 2)} MB/s</span></div>
+            </div>
+            <div class="detail-group">
+              <div class="detail-group-title">API cgroup v2</div>
+              <div class="detail-kv"><span>Cores / CPU req</span><span>${fmtNum(r.api_cores, 3)} / ${r.api_cpu_us_per_req == null ? "N/A" : fmtCpuUs(r.api_cpu_us_per_req)}</span></div>
+              <div class="detail-kv"><span>User / Sys</span><span>${fmtNum(r.api_user_us / 1e6, 2)}s / ${fmtNum(r.api_sys_us / 1e6, 2)}s</span></div>
+              <div class="detail-kv"><span>Throttling CFS</span><span>${fmtNum(r.api_throttled_pct, 1)}%</span></div>
+              <div class="detail-kv"><span>RAM atual / pico</span><span>${fmtNum(r.api_mem_cur_mb, 1)} / ${fmtNum(r.api_mem_peak_mb, 1)} MB</span></div>
+            </div>
+            <div class="detail-group">
+              <div class="detail-group-title">Banco cgroup v2</div>
+              ${r.db === "sqlite"
+                ? `<div class="muted">Embarcado no processo da API.</div>`
+                : `<div class="detail-kv"><span>Cores / CPU req</span><span>${fmtNum(r.db_cores, 3)} / ${r.db_cpu_us_per_req == null ? "N/A" : fmtCpuUs(r.db_cpu_us_per_req)}</span></div>
+                   <div class="detail-kv"><span>User / Sys</span><span>${fmtNum(r.db_user_us / 1e6, 2)}s / ${fmtNum(r.db_sys_us / 1e6, 2)}s</span></div>
+                   <div class="detail-kv"><span>Throttling CFS</span><span>${fmtNum(r.db_throttled_pct, 1)}%</span></div>
+                   <div class="detail-kv"><span>RAM atual / pico</span><span>${fmtNum(r.db_mem_cur_mb, 1)} / ${fmtNum(r.db_mem_peak_mb, 1)} MB</span></div>`}
+            </div>
+            <div class="detail-group">
+              <div class="detail-group-title">Execução</div>
+              <div class="detail-kv"><span>Duração / Janela</span><span>${fmtNum(r.duration_sec, 2)}s / ${fmtNum(r.window_sec, 2)}s</span></div>
+              <div class="detail-kv"><span>VM CPU</span><span>${fmtNum(r.vm_cpu_pct, 1)}%</span></div>
+              <div class="detail-kv"><span>Status HTTP</span><span>${escHtml(statuses)}</span></div>
+              ${r.flags.length ? `<div class="detail-kv"><span>Notas</span><span style="color:var(--warn)">${escHtml(r.flags.map((f) => FLAG_LABELS[f]?.text || f).join(", "))}</span></div>` : ""}
+            </div>
+          </div>
+        </td></tr>`);
       }
     });
 
     const tbody = document.querySelector("#all-data-table tbody");
-    const html = [];
-    rows.forEach((r) => {
-      const key = `${r.label}::${r.scenario}`;
-      const isExp = tableState.expandedKey === key;
-      const dbColor = DB_MAP[r.db]?.color || "#60a5fa";
-      const flagsHtml = r.flags
-        .map((f) => {
-          const fl = FLAG_LABELS[f] || { text: f, danger: false };
-          return `<span class="flag-tag ${fl.danger ? "danger" : ""}" title="${escHtml(fl.desc || "")}">${escHtml(fl.text)}</span>`;
-        })
-        .join("");
-
-      html.push(`<tr class="data-row ${isExp ? "expanded" : ""}" data-row-key="${escHtml(key)}">
-        <td><strong>${escHtml(r.label)}</strong></td>
-        <td><code>${escHtml(r.scenario)}</code></td>
-        <td><span class="db-pill"><span class="color-dot" style="background:${dbColor}"></span>${escHtml(r.db)}</span></td>
-        <td>${escHtml(r.net)}</td>
-        <td><code>${escHtml(r.cpu_limit)}</code></td>
-        <td class="num"><strong>${r.total_reqs === 0 ? "0" : fmtNum(r.rps, r.rps >= 100 ? 1 : 2)}</strong></td>
-        <td class="num">${r.total_reqs === 0 ? "—" : fmtNum(r.p50_ms, 2)}</td>
-        <td class="num">${r.total_reqs === 0 ? "—" : fmtNum(r.p99_ms, 2)}</td>
-        <td class="num">${r.total_cpu_us_per_req == null ? "N/A" : fmtCpuUs(r.total_cpu_us_per_req)}</td>
-        <td class="num">${fmtNum(r.api_cores, 3)}</td>
-        <td class="num">${r.db_cores > 0 ? fmtNum(r.db_cores, 3) : "—"}</td>
-        <td class="num">${fmtNum(r.api_mem_cur_mb, 1)} MB</td>
-        <td class="num">${r.db_mem_cur_mb > 0 ? fmtNum(r.db_mem_cur_mb, 0) + " MB" : "—"}</td>
-        <td class="num">${fmtNum(r.vm_cpu_pct, 1)}%</td>
-        <td>${flagsHtml || '<span class="muted">—</span>'}</td>
-      </tr>`);
-
-      if (isExp) {
-        const statuses = Object.entries(r.status_counts || {})
-          .map(([k, v]) => `HTTP ${k}: ${fmtInt(v)}`)
-          .join(", ") || "nenhuma concluída";
-        const flagNotes = r.flags.length
-          ? `<div class="inline-warn" style="margin-top:10px">${r.flags.map((f) => `<div><strong>${escHtml(FLAG_LABELS[f]?.text || f)}:</strong> ${escHtml(FLAG_LABELS[f]?.desc || "")}</div>`).join("")}</div>`
-          : "";
-        html.push(`<tr class="detail-row">
-          <td colspan="15">
-            <div class="detail-grid">
-              <div class="detail-box">
-                <h5>Carga e Latência</h5>
-                <div class="detail-kv"><span>Requisições (ok / err)</span><span>${fmtInt(r.success_reqs)} / ${fmtInt(r.error_reqs)}</span></div>
-                <div class="detail-kv"><span>Concorrência · Duração</span><span>${r.concurrency} · ${fmtNum(r.duration_sec, 2)}s</span></div>
-                <div class="detail-kv"><span>Média / p50</span><span>${fmtNum(r.mean_ms, 2)} / ${fmtNum(r.p50_ms, 2)} ms</span></div>
-                <div class="detail-kv"><span>p90 / p95</span><span>${fmtNum(r.p90_ms, 2)} / ${fmtNum(r.p95_ms, 2)} ms</span></div>
-                <div class="detail-kv"><span>p99 / máx</span><span>${fmtNum(r.p99_ms, 2)} / ${fmtNum(r.max_ms, 2)} ms</span></div>
-                <div class="detail-kv"><span>Transferência</span><span>${fmtNum(r.mb_per_sec, 2)} MB/s</span></div>
-              </div>
-              <div class="detail-box">
-                <h5>Telemetria API (cgroup v2)</h5>
-                <div class="detail-kv"><span>CPU média (cores)</span><span>${fmtNum(r.api_cores, 4)}</span></div>
-                <div class="detail-kv"><span>CPU / req</span><span>${r.api_cpu_us_per_req == null ? "N/A" : fmtCpuUs(r.api_cpu_us_per_req)}</span></div>
-                <div class="detail-kv"><span>User / System CPU</span><span>${fmtNum(r.api_user_us / 1e6, 2)}s / ${fmtNum(r.api_sys_us / 1e6, 2)}s</span></div>
-                <div class="detail-kv"><span>Throttling CFS</span><span>${fmtNum(r.api_throttled_pct, 1)}%</span></div>
-                <div class="detail-kv"><span>RAM atual / pico</span><span>${fmtNum(r.api_mem_cur_mb, 1)} / ${fmtNum(r.api_mem_peak_mb, 1)} MB</span></div>
-              </div>
-              <div class="detail-box">
-                <h5>Telemetria Banco (cgroup v2)</h5>
-                ${
-                  r.db === "sqlite"
-                    ? `<div class="muted">SQLite embarcado no processo da API (telemetria unificada no container da API).</div>`
-                    : `<div class="detail-kv"><span>CPU média (cores)</span><span>${fmtNum(r.db_cores, 4)}</span></div>
-                       <div class="detail-kv"><span>CPU / req</span><span>${r.db_cpu_us_per_req == null ? "N/A" : fmtCpuUs(r.db_cpu_us_per_req)}</span></div>
-                       <div class="detail-kv"><span>User / System CPU</span><span>${fmtNum(r.db_user_us / 1e6, 2)}s / ${fmtNum(r.db_sys_us / 1e6, 2)}s</span></div>
-                       <div class="detail-kv"><span>Throttling CFS</span><span>${fmtNum(r.db_throttled_pct, 1)}%</span></div>
-                       <div class="detail-kv"><span>RAM atual / pico</span><span>${fmtNum(r.db_mem_cur_mb, 1)} / ${fmtNum(r.db_mem_peak_mb, 1)} MB</span></div>`
-                }
-              </div>
-              <div class="detail-box">
-                <h5>Janela &amp; Host</h5>
-                <div class="detail-kv"><span>Janela cgroup (window_sec)</span><span>${fmtNum(r.window_sec, 3)}s</span></div>
-                <div class="detail-kv"><span>Razão window/duration</span><span>${fmtNum(r.window_sec / Math.max(0.1, r.duration_sec), 2)}×</span></div>
-                <div class="detail-kv"><span>CPU da VM (2 vCPU)</span><span>${fmtNum(r.vm_cpu_pct, 2)}%</span></div>
-                <div class="detail-kv"><span>Bytes lidos</span><span>${fmtInt(r.bytes_read)} B</span></div>
-                <div class="detail-kv"><span>Status HTTP</span><span>${escHtml(statuses)}</span></div>
-              </div>
-            </div>
-            ${flagNotes}
-          </td>
-        </tr>`);
-      }
-    });
-
-    tbody.innerHTML = html.join("") || `<tr><td colspan="15" class="muted" style="text-align:center;padding:24px">Nenhuma execução corresponde aos filtros.</td></tr>`;
-
+    tbody.innerHTML = out.join("") || `<tr><td colspan="15" class="muted" style="text-align:center;padding:20px">Nenhum resultado.</td></tr>`;
     tbody.querySelectorAll("tr.data-row").forEach((tr) => {
       tr.addEventListener("click", () => {
-        const k = tr.getAttribute("data-row-key");
-        tableState.expandedKey = tableState.expandedKey === k ? null : k;
+        const k = tr.getAttribute("data-key");
+        tbl.expanded = tbl.expanded === k ? null : k;
         renderDataTable();
       });
     });
   }
 
-  // ---------- Downloads (Data JSON + Standalone HTML Presentation) ----------
-  function downloadBlob(content, filename, mimeType) {
-    const blob = new Blob([content], { type: mimeType });
+  // ---------- Downloads ----------
+  function downloadBlob(content, filename, mime) {
+    const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -1495,399 +1036,198 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function buildStaticChartBlock(title, subtitle, svgHtml, analysisHtml) {
-    return `<div class="p-chart">
-      <h3>${escHtml(title)}</h3>
-      <p class="p-sub">${escHtml(subtitle)}</p>
-      <div class="p-svg">${svgHtml}</div>
-      <div class="p-note">${analysisHtml}</div>
-    </div>`;
-  }
-
   function generatePresentationHTML() {
-    // Build static high-res SVG charts directly from DATA
-    const mkRank = (sc, include1000 = false) => {
+    const mkRank = (sc, inc1k = false) => {
       let rows = RUNS.filter((r) => r.net === "loopback" && r.scenario === sc);
-      if (!include1000) rows = rows.filter((r) => r.cpu_limit === "500m");
+      if (!inc1k) rows = rows.filter((r) => r.cpu_limit === "500m");
       rows = rows.filter((r) => !(r.stack === "java-spring" && !r.warm && RUNS.some((w) => w.stack === "java-spring" && w.db === r.db && w.warm && w.scenario === sc)));
       rows.sort((a, b) => b.rps - a.rps);
       return buildHorizontalDualAxisSVG({
         items: rows.map((r) => ({
-          id: r.label,
-          label: shortConfigName(r),
-          v1: r.rps,
-          v1Display: r.total_reqs === 0 ? "0 (timeout)" : METRIC_META.rps.fmt(r.rps),
-          v2: r.total_cpu_us_per_req,
-          color: DB_MAP[r.db]?.color || "#60a5fa",
-          flagText: r.flags.includes("no_acid_tx") ? "⚠ sem ACID" : r.flags.includes("fts_state_drift") ? "⚠ drift" : "",
-          ttHtml: "",
+          label: shortConfigName(r), v1: r.rps, v1Display: r.total_reqs === 0 ? "0 (timeout)" : METRIC_META.rps.fmt(r.rps),
+          v2: r.total_cpu_us_per_req, color: DB_MAP[r.db]?.color || "#5b9cf6",
+          flagText: r.flags.includes("no_acid_tx") ? "(sem ACID)" : r.flags.includes("fts_state_drift") ? "(drift)" : "", ttHtml: "",
         })),
-        m1Label: `Vazão em ${SCENARIO_MAP[sc].name} (RPS)`,
-        m1Fmt: METRIC_META.rps.fmt,
-        m2Label: "CPU total (µs/req)",
-        m2Fmt: fmtCpuUs,
-        width: 880,
-        rowHeight: 28,
+        m1Label: `${SCENARIO_MAP[sc].short} (RPS)`, m1Fmt: METRIC_META.rps.fmt,
+        m2Label: "CPU (µs/req)", m2Fmt: fmtCpuUs, width: 880, rowHeight: 26,
       }).svg;
     };
 
-    const mkSqlitePg = (sc) => {
-      const stacks = ["rust-poem", "go-stdlib", "node-express"];
+    const mkSqPg = (sc) => {
       const series = [
-        { name: "SQLite 500m", color: "#60a5fa", suffix: "_sqlite_loopback_500m" },
-        { name: "SQLite 1000m", color: "#2563eb", suffix: "_sqlite_loopback_1000m" },
-        { name: "Postgres 500m+500m", color: "#34d399", suffix: "_postgres_loopback_500m" },
+        { name: "SQLite 500m", color: "#5b9cf6", suffix: "_sqlite_loopback_500m" },
+        { name: "SQLite 1000m", color: "#2d6cdf", suffix: "_sqlite_loopback_1000m" },
+        { name: "Postgres 500m+500m", color: "#34c78e", suffix: "_postgres_loopback_500m" },
       ];
       return buildGroupedDualAxisSVG({
-        groups: stacks.map((st) => ({
-          label: STACK_MAP[st].short,
-          sublabel: "",
-          bars: series.map((s) => {
-            const r = findRun(`${st}${s.suffix}`, sc);
-            return { series: s.name, value: r?.rps || 0, display: METRIC_META.rps.fmt(r?.rps || 0), color: s.color, v2: r?.total_cpu_us_per_req ?? null, ttHtml: "" };
+        groups: ["rust-poem", "go-stdlib", "node-express"].map((s) => ({
+          label: STACK_MAP[s].short, sublabel: "",
+          bars: series.map((sr) => {
+            const r = findRun(`${s}${sr.suffix}`, sc);
+            return { series: sr.name, value: r?.rps || 0, display: METRIC_META.rps.fmt(r?.rps || 0), color: sr.color, v2: r?.total_cpu_us_per_req ?? null, ttHtml: "" };
           }),
         })),
-        seriesLegend: series,
-        y1Label: `RPS (${SCENARIO_MAP[sc].short})`,
-        y1Fmt: METRIC_META.rps.fmt,
-        y2Label: "CPU total (µs/req)",
-        y2Fmt: fmtCpuUs,
-        width: 860,
-        height: 270,
+        seriesLegend: series, y1Label: `RPS (${SCENARIO_MAP[sc].short})`, y1Fmt: METRIC_META.rps.fmt,
+        y2Label: "CPU (µs/req)", y2Fmt: fmtCpuUs, width: 880, height: 255,
       }).svg;
     };
 
-    // Java cold vs warm Postgres
     const javaSvg = buildGroupedDualAxisSVG({
       groups: ["crud_read", "crud_write", "tx_orders", "io_in_tx", "fts_search", "join_report"].map((sc) => {
         const rc = findRun("java-spring_postgres_loopback_500m", sc);
         const rw = findRun("java-spring_postgres_loopback_500m_warm", sc);
         return {
-          label: SCENARIO_MAP[sc].short,
-          sublabel: rc && rw ? `${fmtNum(rw.rps / rc.rps, 2)}×` : "",
+          label: SCENARIO_MAP[sc].short, sublabel: `${fmtNum(rw.rps / rc.rps, 2)}×`,
           bars: [
-            { series: "JVM Fria", value: rc?.rps || 0, display: fmtNum(rc?.rps || 0, 0), color: "#94a3b8", ttHtml: "" },
-            { series: "JVM Aquecida", value: rw?.rps || 0, display: fmtNum(rw?.rps || 0, 0), color: "#eab308", ttHtml: "" },
+            { series: "Fria", value: rc.rps, display: fmtNum(rc.rps, 0), color: "#647084", ttHtml: "" },
+            { series: "Warm", value: rw.rps, display: fmtNum(rw.rps, 0), color: "#e5b83b", ttHtml: "" },
           ],
         };
       }),
-      seriesLegend: [{ name: "JVM Fria", color: "#94a3b8" }, { name: "JVM Aquecida (warm)", color: "#eab308" }],
-      y1Label: "RPS (Java 25 + PostgreSQL 17)",
-      y1Fmt: METRIC_META.rps.fmt,
-      width: 860,
-      height: 260,
+      seriesLegend: [{ name: "JVM fria", color: "#647084" }, { name: "JVM aquecida", color: "#e5b83b" }],
+      y1Label: "RPS (Java + PG)", y1Fmt: METRIC_META.rps.fmt, width: 880, height: 250,
     }).svg;
 
-    // Network crud_read
     const netSvg = buildGroupedDualAxisSVG({
-      groups: [
-        { key: "rust-poem_sqlite", name: "Rust · SQLite" },
-        { key: "go-stdlib_sqlite", name: "Go · SQLite" },
-        { key: "node-express_sqlite", name: "Express · SQLite" },
-        { key: "go-stdlib_postgres", name: "Go · Postgres" },
-      ].map((t) => ({
-        label: t.name,
-        sublabel: "",
-        bars: [
-          { id: "loopback", name: "Loopback (<1ms)", color: "#60a5fa" },
-          { id: "tailscale", name: "Tailscale (~23ms)", color: "#34d399" },
-          { id: "wan-cf", name: "WAN+CF (~166ms)", color: "#f59e0b" },
-        ]
-          .map((n) => {
-            const r = findRun(`${t.key}_${n.id}_500m`, "crud_read");
-            return r ? { series: n.name, value: r.rps, display: fmtNum(r.rps, 0), color: n.color, v2: r.api_cores, ttHtml: "" } : null;
-          })
+      groups: [["rust-poem_sqlite", "Rust SQLite"], ["go-stdlib_sqlite", "Go SQLite"], ["node-express_sqlite", "Express SQLite"], ["go-stdlib_postgres", "Go PG"]].map(([k, lbl]) => ({
+        label: lbl, sublabel: "",
+        bars: [{ id: "loopback", name: "Loopback", color: "#5b9cf6" }, { id: "tailscale", name: "Tailscale (~23ms)", color: "#34c78e" }, { id: "wan-cf", name: "WAN (~166ms)", color: "#e5a03b" }]
+          .map((n) => { const r = findRun(`${k}_${n.id}_500m`, "crud_read"); return r ? { series: n.name, value: r.rps, display: fmtNum(r.rps, 0), color: n.color, v2: r.api_cores, ttHtml: "" } : null; })
           .filter(Boolean),
       })),
-      seriesLegend: [
-        { name: "Loopback (<1ms)", color: "#60a5fa" },
-        { name: "Tailscale (~23ms)", color: "#34d399" },
-        { name: "WAN+CF (~166ms)", color: "#f59e0b" },
-      ],
-      y1Label: "RPS (crud_read)",
-      y1Fmt: METRIC_META.rps.fmt,
-      y2Label: "CPU API (cores)",
-      y2Fmt: (v) => fmtNum(v, 2),
-      width: 860,
-      height: 270,
+      seriesLegend: [{ name: "Loopback", color: "#5b9cf6" }, { name: "Tailscale (~23ms)", color: "#34c78e" }, { name: "WAN (~166ms)", color: "#e5a03b" }],
+      y1Label: "RPS (crud_read)", y1Fmt: METRIC_META.rps.fmt, y2Label: "API cores", y2Fmt: (v) => fmtNum(v, 2), width: 880, height: 255,
     }).svg;
 
-    // TLS
     const tlsSvg = buildGroupedDualAxisSVG({
       groups: ["crud_read", "crud_write", "tx_orders", "join_report", "csv_export"].map((sc) => {
-        const rp = findRun("go-stdlib_postgres_loopback_500m", sc);
-        const rt = findRun("go-stdlib_postgres-tls_loopback_500m", sc);
-        const d = ((rt.rps - rp.rps) / rp.rps) * 100;
-        const c = ((rt.total_cpu_us_per_req - rp.total_cpu_us_per_req) / rp.total_cpu_us_per_req) * 100;
+        const rp = findRun("go-stdlib_postgres_loopback_500m", sc), rt = findRun("go-stdlib_postgres-tls_loopback_500m", sc);
         return {
-          label: SCENARIO_MAP[sc].short,
-          sublabel: `${fmtNum(d, 1)}% RPS`,
+          label: SCENARIO_MAP[sc].short, sublabel: `${fmtNum(((rt.rps - rp.rps) / rp.rps) * 100, 1)}%`,
           bars: [
-            { series: "Plain", value: rp.rps, display: fmtNum(rp.rps, rp.rps >= 100 ? 0 : 1), color: "#34d399", ttHtml: "" },
-            { series: "TLS", value: rt.rps, display: fmtNum(rt.rps, rt.rps >= 100 ? 0 : 1), color: "#38bdf8", v2: c, ttHtml: "" },
+            { series: "Plain", value: rp.rps, display: fmtNum(rp.rps, rp.rps >= 100 ? 0 : 1), color: "#34c78e", ttHtml: "" },
+            { series: "TLS", value: rt.rps, display: fmtNum(rt.rps, rt.rps >= 100 ? 0 : 1), color: "#45b3e8", v2: ((rt.total_cpu_us_per_req - rp.total_cpu_us_per_req) / rp.total_cpu_us_per_req) * 100, ttHtml: "" },
           ],
         };
       }),
-      seriesLegend: [{ name: "Plain (sslmode=disable)", color: "#34d399" }, { name: "TLS (sslmode=require)", color: "#38bdf8" }],
-      y1Label: "RPS (Go + PostgreSQL 17)",
-      y1Fmt: METRIC_META.rps.fmt,
-      y2Label: "Delta CPU/req (%)",
-      y2Fmt: (v) => `+${fmtNum(v, 0)}%`,
-      width: 860,
-      height: 260,
+      seriesLegend: [{ name: "Plain", color: "#34c78e" }, { name: "TLS (require)", color: "#45b3e8" }],
+      y1Label: "RPS (Go + PG)", y1Fmt: METRIC_META.rps.fmt, y2Label: "Delta CPU (%)", y2Fmt: (v) => `+${fmtNum(v, 0)}%`, width: 880, height: 250,
     }).svg;
 
-    const envHtml = document.getElementById("env-specs").innerHTML;
-    const scenariosHtml = document.getElementById("scenarios-table").outerHTML;
-    const coverageHtml = document.getElementById("coverage-table").outerHTML;
-    const winnersHtml = document.getElementById("summary-winners-table").outerHTML;
-    const dbCardsHtml = document.getElementById("db-cards").innerHTML;
-    const stackCardsHtml = document.getElementById("stack-cards").innerHTML;
-    const caveatsHtml = document.getElementById("caveats-list").innerHTML;
-    const findingsHtml = document.getElementById("headline-findings").innerHTML;
+    const block = (t, svg, note) => `<div class="p-block"><h3>${escHtml(t)}</h3><div class="p-frame">${svg}</div><p class="p-note">${note}</p></div>`;
 
     return `<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>ManyBench — Apresentação Completa de Resultados</title>
+<html lang="pt-BR"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ManyBench: Apresentação</title>
 <style>
-  :root {
-    --bg:#0e1014; --bg-subtle:#13161c; --surface:#171b22; --border:#252b36; --border-strong:#343d4c;
-    --text:#e6e9ef; --text-muted:#98a2b3; --text-faint:#6b7485; --accent:#60a5fa; --axis2:#f472b6;
-    --ok:#34d399; --warn:#f59e0b; --warn-soft:rgba(245,158,11,.12); --danger:#f87171; --danger-soft:rgba(248,113,113,.12);
-    --font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
-    --font-mono:ui-monospace,SFMono-Regular,Menlo,monospace;
-  }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font-family:var(--font-sans); font-size:14px; line-height:1.6; }
-  .wrap { max-width: 980px; margin: 0 auto; padding: 28px 24px 64px; }
-  .topbar { display:flex; justify-content:space-between; align-items:center; gap:12px; padding-bottom:16px; border-bottom:1px solid var(--border); margin-bottom:28px; flex-wrap:wrap; }
-  .topbar h1 { margin:0; font-size:24px; }
-  .topbar p { margin:3px 0 0; color:var(--text-muted); font-size:13px; }
-  .print-btn { background:var(--accent); color:#0b0e14; border:none; border-radius:6px; padding:8px 14px; font-weight:600; font-size:13px; cursor:pointer; }
-  h2 { font-size:19px; margin:34px 0 10px; padding-bottom:6px; border-bottom:1px solid var(--border); }
-  h3 { font-size:15px; margin:0 0 6px; }
-  h4 { font-size:14px; margin:0 0 5px; }
-  code { font-family:var(--font-mono); font-size:0.88em; background:var(--bg-subtle); border:1px solid var(--border); padding:1px 4px; border-radius:4px; }
-  .muted { color:var(--text-muted); font-size:12.8px; }
-  .findings-list, .pros-cons-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
-  .finding-item, .tech-card, .caveat-card, .p-chart { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:14px 16px; break-inside:avoid; }
-  .finding-item { border-left:3px solid var(--accent); }
-  .finding-item p, .caveat-card p { margin:0; color:var(--text-muted); font-size:13px; }
-  .p-chart { margin-bottom:16px; }
-  .p-sub { margin:0 0 10px; color:var(--text-muted); font-size:12.5px; }
-  .p-svg svg { width:100%; height:auto; display:block; }
-  .p-note { margin-top:10px; padding-top:10px; border-top:1px solid var(--border); color:var(--text-muted); font-size:13px; }
-  .p-note strong, .finding-item strong { color:var(--text); }
-  .inline-warn { margin-top:8px; padding:8px 10px; border-radius:6px; background:var(--warn-soft); border:1px solid rgba(245,158,11,.3); color:var(--text); font-size:12.5px; }
-  .spec-list { display:grid; gap:6px; background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:14px 16px; }
-  .spec-row { display:grid; grid-template-columns:150px 1fr; gap:8px; border-bottom:1px solid var(--border); padding-bottom:6px; font-size:13px; }
-  .spec-row:last-child { border-bottom:none; padding-bottom:0; }
-  .spec-row dt { color:var(--text-muted); } .spec-row dd { margin:0; }
-  table { width:100%; border-collapse:collapse; font-size:12.5px; background:var(--surface); border:1px solid var(--border); border-radius:8px; overflow:hidden; margin-top:10px; }
-  th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--border); vertical-align:top; }
-  th { background:var(--bg-subtle); color:var(--text-muted); font-size:11px; text-transform:uppercase; }
-  .num { text-align:right; font-family:var(--font-mono); font-variant-numeric:tabular-nums; }
-  .pc-cols { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:8px; }
-  .pc-list { margin:4px 0 0; padding-left:16px; color:var(--text-muted); font-size:12.5px; }
-  .pc-list-title { font-size:11px; text-transform:uppercase; font-weight:600; margin:0; }
-  .pc-list-title.pro { color:var(--ok); } .pc-list-title.con { color:var(--warn); }
-  .tech-card-head { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border); padding-bottom:6px; margin-bottom:6px; }
-  .tech-title { display:flex; align-items:center; gap:8px; }
-  .color-dot { width:9px; height:9px; border-radius:50%; display:inline-block; }
-  .tech-meta { font-family:var(--font-mono); font-size:11px; color:var(--text-faint); }
-  .tech-foot { margin-top:8px; padding-top:8px; border-top:1px solid var(--border); font-size:12.5px; color:var(--text-muted); }
-  .caveats-list { display:grid; gap:10px; }
-  .caveat-head { display:flex; align-items:center; gap:8px; margin-bottom:4px; }
-  .caveat-affected { font-family:var(--font-mono); font-size:11.5px; color:var(--text-faint); margin-bottom:4px; }
-  .caveat-fix { font-size:12.5px; margin-top:6px; }
-  .sev-badge { font-family:var(--font-mono); font-size:10.5px; text-transform:uppercase; padding:2px 6px; border-radius:4px; font-weight:600; }
-  .sev-alta { background:var(--danger-soft); color:var(--danger); } .sev-media { background:var(--warn-soft); color:var(--warn); } .sev-baixa { background:rgba(96,165,250,.15); color:var(--accent); }
-  .svg-grid { stroke:var(--border); stroke-width:1; stroke-dasharray:2 3; }
-  .svg-axis-line { stroke:var(--border-strong); stroke-width:1; }
-  .svg-tick { fill:var(--text-muted); font-size:10.5px; font-family:var(--font-mono); }
-  .svg-label { fill:var(--text); font-size:11.5px; }
-  .svg-sublabel { fill:var(--text-faint); font-size:10px; font-family:var(--font-mono); }
-  @media print {
-    :root { --bg:#ffffff; --bg-subtle:#f4f6f8; --surface:#ffffff; --border:#d8dde6; --border-strong:#aeb8c8; --text:#111827; --text-muted:#4b5563; --text-faint:#6b7280; --accent:#2563eb; --axis2:#db2777; }
-    .print-btn { display:none; }
-    body { font-size:12px; }
-    .findings-list, .pros-cons-grid { grid-template-columns:1fr; }
-  }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="topbar">
-    <div>
-      <h1>ManyBench — Apresentação de Resultados</h1>
-      <p>28 configurações · 213 execuções · 7 stacks · 4 bancos · ARM64 K3s (0.5 vCPU) · Gerado em ${new Date().toLocaleDateString("pt-BR")}</p>
-    </div>
-    <button class="print-btn" onclick="window.print()">Imprimir / Salvar PDF</button>
-  </div>
-
-  <h2>1. Resumo Executivo</h2>
-  <div class="findings-list">${findingsHtml}</div>
-
-  <h2>2. Funcionalidades Testadas e Ambientes</h2>
-  <dl class="spec-list">${envHtml}</dl>
-  <h3 style="margin-top:18px">Os 8 cenários (base idêntica de 65.050 linhas)</h3>
-  ${scenariosHtml}
-  <h3 style="margin-top:18px">Matriz de cobertura</h3>
-  ${coverageHtml}
-
-  <h2>3. Gráficos e Análise Técnica</h2>
-  ${buildStaticChartBlock("3.1 Leitura Simples (crud_read · Loopback 500m)", "Barras = RPS | Linha rosa = CPU total (µs/req)", mkRank("crud_read", true), C1_NOTES.crud_read)}
-  ${buildStaticChartBlock("3.2 Relatório com 4 Tabelas (join_report · Loopback 500m)", "Barras = RPS | Linha rosa = CPU total (µs/req)", mkRank("join_report", true), C1_NOTES.join_report)}
-  ${buildStaticChartBlock("3.3 HTTP dentro da Transação (io_in_tx · 25 ms)", "Expõe o teto de escritor único do SQLite (~36,8 RPS) vs MVCC do Postgres/MySQL", mkRank("io_in_tx", false), C1_NOTES.io_in_tx)}
-  ${buildStaticChartBlock("3.4 SQLite 500m vs 1000m vs PostgreSQL 17 (crud_read)", "Comparação em metade da CPU (500m) e no mesmo orçamento total (1.0 vCPU)", mkSqlitePg("crud_read"), C2_NOTES.crud_read)}
-  ${buildStaticChartBlock("3.5 SQLite 500m vs 1000m vs PostgreSQL 17 (join_report)", "Escalabilidade quase linear do SQLite em CPU-bound vs teto do Postgres em 500m", mkSqlitePg("join_report"), C2_NOTES.join_report)}
-  ${buildStaticChartBlock("3.6 Java 25 + Spring Boot 4: JVM Fria vs Aquecida (PostgreSQL 17)", "Impacto do compilador C2 JIT sob teto de 0.5 vCPU", javaSvg, "Sob 500m, o JIT leva 20–40s de carga para atingir regime permanente (salto de 5,36× em crud_read e 4,31× em crud_write).")}
-  ${buildStaticChartBlock("3.7 Rede Real: Loopback vs Tailscale (~23 ms) vs Cloudflare WAN (~166 ms)", "Barras = RPS em crud_read | Pontos rosa = CPU API (cores)", netSvg, "A latência de 23 ms comprime o RPS para 1.191–1.343, mas Rust consome 40% menos CPU que Node Express (0,253 vs 0,421 cores).")}
-  ${buildStaticChartBlock("3.8 PostgreSQL 17 Interno: Plain vs TLS (sslmode=require)", "go-stdlib em ARM64 com pool persistente | Pontos rosa = aumento de CPU/req (%)", tlsSvg, "AES-GCM custou -12,8% em crud_read (+23,3% CPU/req) e -20,0% em tx_orders (+20,1% CPU/req), mas apenas -4% a -5% em join_report e csv_export.")}
-
-  <h2>4. Resumo Técnico de Vencedores (Loopback 500m)</h2>
-  ${winnersHtml}
-
-  <h2>5. Pontos Fortes, Fracos e Comparações</h2>
-  <h3>Bancos de dados</h3>
-  <div class="pros-cons-grid">${dbCardsHtml}</div>
-  <h3 style="margin-top:18px">Stacks e frameworks</h3>
-  <div class="pros-cons-grid">${stackCardsHtml}</div>
-
-  <h2>6. Problemas, Ressalvas e Inconsistências Encontradas</h2>
-  <div class="caveats-list">${caveatsHtml}</div>
-</div>
-</body>
-</html>`;
+  :root{--bg:#0b0c0e;--surface:#111317;--border:#1e2128;--border-strong:#2c313c;--text:#ecedf0;--text-muted:#9096a4;--text-faint:#5c6371;--accent:#5b9cf6;--axis2:#e879a9;--ok:#34c78e;--warn:#e5a03b;--danger:#f06e6e;--font-sans:"Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--font-mono:"Geist Mono",ui-monospace,Menlo,monospace}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font-sans);font-size:13.5px;line-height:1.55}
+  .wrap{max-width:940px;margin:0 auto;padding:28px 24px 64px}.top{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--border);padding-bottom:14px;margin-bottom:24px;gap:12px;flex-wrap:wrap}
+  .top h1{margin:0;font-size:20px}.top span{font-family:var(--font-mono);font-size:12px;color:var(--text-faint)}
+  .pbtn{background:var(--text);color:var(--bg);border:none;border-radius:5px;padding:6px 12px;font-weight:500;font-size:12.5px;cursor:pointer}
+  h2{font-size:17px;margin:34px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--border)}h3{font-size:13.5px;margin:0 0 8px}
+  code{font-family:var(--font-mono);font-size:.88em}.stat-strip{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--border);border-bottom:1px solid var(--border);margin-bottom:20px}
+  .stat-cell{padding:12px 14px 12px 0;border-right:1px solid var(--border)}.stat-cell:not(:first-child){padding-left:14px}.stat-cell:last-child{border-right:none}
+  .stat-label,.stat-sub{font-size:11.5px;color:var(--text-faint)}.stat-val{font-family:var(--font-mono);font-size:18px;font-weight:500}
+  .takeaways{list-style:none;margin:0;padding:0}.takeaways li{padding:8px 0;border-bottom:1px solid var(--border);color:var(--text-muted)}.takeaways strong{color:var(--text);font-weight:500}
+  .kv-row{display:flex;justify-content:space-between;gap:16px;padding:6px 0;border-bottom:1px solid var(--border);font-size:12.5px}.kv-row dt{color:var(--text-faint)}.kv-row dd{margin:0;color:var(--text-muted)}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:8px}th,td{text-align:left;padding:7px 10px 7px 0;border-bottom:1px solid var(--border);white-space:nowrap}th{color:var(--text-faint);font-size:11px;font-weight:500}td{color:var(--text-muted)}td strong{color:var(--text);font-weight:500}.num{text-align:right;font-family:var(--font-mono)}.mono{font-family:var(--font-mono);font-size:11.5px}.cell-dim{color:var(--text-faint)}
+  .p-block{margin-bottom:28px;break-inside:avoid}.p-frame{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:12px}.p-frame svg{width:100%;height:auto;display:block}.p-note{margin:7px 0 0;color:var(--text-muted);font-size:12.5px}.warn-line{display:block;color:var(--warn);margin-top:3px}
+  .compare-row{display:grid;grid-template-columns:190px 1fr 1fr;gap:18px;padding:12px 0;border-bottom:1px solid var(--border);break-inside:avoid}.compare-name{display:flex;align-items:center;gap:7px;font-weight:500}.compare-sub{font-family:var(--font-mono);font-size:11px;color:var(--text-faint);margin-top:3px}.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+  .compare-col ul{margin:0;padding:0;list-style:none;font-size:12.5px;color:var(--text-muted);display:grid;gap:3px}.compare-col.pros li::before{content:"+ ";color:var(--ok);font-family:var(--font-mono)}.compare-col.cons li::before{content:"- ";color:var(--warn);font-family:var(--font-mono)}
+  .caveat-row{display:grid;grid-template-columns:56px 1fr;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);break-inside:avoid}.sev{font-family:var(--font-mono);font-size:10.5px;text-transform:uppercase}.sev-alta{color:var(--danger)}.sev-media{color:var(--warn)}.sev-baixa{color:var(--accent)}
+  .caveat-title{font-weight:500;margin-right:8px}.caveat-scope{font-family:var(--font-mono);font-size:11px;color:var(--text-faint)}.caveat-text{margin:3px 0 0;font-size:12.5px;color:var(--text-muted)}.caveat-fix{color:var(--text-faint)}
+  .svg-grid{stroke:var(--border);stroke-width:1}.svg-axis-line{stroke:var(--border-strong);stroke-width:1}.svg-tick{fill:var(--text-faint);font-size:10px;font-family:var(--font-mono)}.svg-label{fill:var(--text-muted);font-size:11px}.svg-sublabel{fill:var(--text-faint);font-size:9.5px;font-family:var(--font-mono)}
+  @media print{:root{--bg:#fff;--surface:#f8f9fb;--border:#dde1e8;--border-strong:#b8c0ce;--text:#111318;--text-muted:#4a5160;--text-faint:#717886;--axis2:#c82d70}.pbtn{display:none}body{font-size:11.5px}}
+</style></head><body><div class="wrap">
+  <div class="top"><div><h1>ManyBench</h1><span>28 configs · 213 execuções · ARM64 K3s · 0.5 vCPU</span></div><button class="pbtn" onclick="window.print()">Imprimir / PDF</button></div>
+  <div class="stat-strip">${document.getElementById("stat-strip").innerHTML}</div>
+  <ul class="takeaways">${document.getElementById("headline-findings").innerHTML}</ul>
+  <h2>Ambiente e cenários</h2>
+  <dl>${document.getElementById("env-specs").innerHTML}</dl>
+  ${document.getElementById("scenarios-table").outerHTML}
+  ${document.getElementById("coverage-table").outerHTML}
+  <h2>Resultados e gráficos</h2>
+  ${block("Leitura simples (crud_read, loopback)", mkRank("crud_read", true), C1_NOTES.crud_read)}
+  ${block("Relatório 4 tabelas (join_report, loopback)", mkRank("join_report", true), C1_NOTES.join_report)}
+  ${block("HTTP na transação (io_in_tx, 25 ms)", mkRank("io_in_tx", false), C1_NOTES.io_in_tx)}
+  ${block("SQLite 500m / 1000m vs PostgreSQL 17 (crud_read)", mkSqPg("crud_read"), C2_NOTES.crud_read)}
+  ${block("SQLite 500m / 1000m vs PostgreSQL 17 (join_report)", mkSqPg("join_report"), C2_NOTES.join_report)}
+  ${block("Java 25 + Spring Boot 4: JVM fria vs aquecida (Postgres)", javaSvg, "Salto de 5,36× em leitura e 4,31× em escrita após o C2 JIT aquecer.")}
+  ${block("Rede real: Loopback, Tailscale (~23 ms) e WAN (~166 ms)", netSvg, "Em 23 ms de RTT, o RPS nivela entre Rust, Go e Express, mas Rust gasta 40% menos CPU.")}
+  ${block("PostgreSQL 17: Plain vs TLS (sslmode=require)", tlsSvg, "AES-GCM custou -12,8% em leitura e -20% em transações; apenas -4% a -5% em join e CSV.")}
+  <h2>Resumo técnico (Loopback 500m)</h2>
+  ${document.getElementById("summary-winners-table").outerHTML}
+  <h2>Pontos fortes e fracos</h2>
+  <h3>Bancos de dados</h3>${document.getElementById("db-list").innerHTML}
+  <h3 style="margin-top:20px">Stacks e frameworks</h3>${document.getElementById("stack-list").innerHTML}
+  <h2>Ressalvas e pontos para retestar</h2>
+  ${document.getElementById("caveats-list").innerHTML}
+</div></body></html>`;
   }
 
-  // ---------- Tabs & Theme ----------
+  // ---------- Tabs & Boot ----------
   function initTabs() {
-    const tabBtns = Array.from(document.querySelectorAll(".tab-btn"));
-    const indicator = document.querySelector(".tab-indicator");
-
-    function moveIndicator(btn) {
-      if (!indicator || !btn) return;
-      indicator.style.width = btn.offsetWidth + "px";
-      indicator.style.transform = `translateX(${btn.offsetLeft}px)`;
-    }
-
-    function activate(tabId) {
-      tabBtns.forEach((b) => {
-        const active = b.getAttribute("data-tab") === tabId;
-        b.classList.toggle("active", active);
-        b.setAttribute("aria-selected", String(active));
-        if (active) moveIndicator(b);
+    const btns = Array.from(document.querySelectorAll(".tab-btn"));
+    const ind = document.querySelector(".tab-indicator");
+    const place = (b) => { if (!ind || !b) return; ind.style.width = b.offsetWidth + "px"; ind.style.transform = `translateX(${b.offsetLeft}px)`; };
+    const activate = (id) => {
+      btns.forEach((b) => {
+        const on = b.getAttribute("data-tab") === id;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+        if (on) place(b);
       });
-      document.querySelectorAll(".tab-panel").forEach((p) => {
-        const active = p.id === `panel-${tabId}`;
-        p.classList.toggle("active", active);
-        p.hidden = !active;
-      });
-      if (tabId === "explorador") renderExplorer();
-      if (tabId === "dados") renderDataTable();
-    }
-
-    tabBtns.forEach((b) => b.addEventListener("click", () => activate(b.getAttribute("data-tab"))));
-    window.addEventListener("resize", () => moveIndicator(document.querySelector(".tab-btn.active")));
-    requestAnimationFrame(() => moveIndicator(document.querySelector(".tab-btn.active")));
-  }
-
-  function initTheme() {
-    const btn = document.getElementById("btn-theme");
-    const label = document.getElementById("theme-label");
-    const saved = localStorage.getItem("manybench-theme");
-    const apply = (theme) => {
-      document.documentElement.setAttribute("data-theme", theme);
-      label.textContent = theme === "dark" ? "Claro" : "Escuro";
+      document.querySelectorAll(".tab-panel").forEach((p) => { p.hidden = p.id !== `panel-${id}`; });
+      if (id === "explorador") renderExplorer();
+      if (id === "dados") renderDataTable();
     };
-    apply(saved === "light" ? "light" : "dark");
-    btn.addEventListener("click", () => {
-      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-      localStorage.setItem("manybench-theme", next);
-      apply(next);
-    });
+    btns.forEach((b) => b.addEventListener("click", () => activate(b.getAttribute("data-tab"))));
+    window.addEventListener("resize", () => place(document.querySelector(".tab-btn.active")));
+    requestAnimationFrame(() => place(document.querySelector(".tab-btn.active")));
   }
 
-  // ---------- Wire Controls & Boot ----------
   function init() {
-    initTheme();
     initTabs();
     renderStaticSections();
 
-    // Chart 1 controls
-    makePills("c1-scenarios", SCENARIOS.map((s) => ({ id: s.id, label: s.short })), presState.c1Scenario, (id) => {
-      presState.c1Scenario = id;
-      renderChart1();
-    });
-    ["c1-axis2", "c1-include-1000m", "c1-include-cold"].forEach((id) =>
-      document.getElementById(id).addEventListener("change", renderChart1)
-    );
+    makePills("c1-scenarios", SCENARIOS.map((s) => ({ id: s.id, label: s.short })), st.c1Scenario, (id) => { st.c1Scenario = id; renderChart1(); });
+    ["c1-axis2", "c1-include-1000m", "c1-include-cold"].forEach((id) => document.getElementById(id).addEventListener("change", renderChart1));
     renderChart1();
 
-    // Chart 2 controls
-    makePills(
-      "c2-scenarios",
-      [
-        { id: "crud_read", label: "Simples: CRUD Read" },
-        { id: "crud_write", label: "Simples: CRUD Write" },
-        { id: "join_report", label: "Complexo: Join 4x" },
-        { id: "fts_search", label: "Complexo: FTS" },
-        { id: "tx_orders", label: "Transacional: TX Orders" },
-        { id: "csv_export", label: "Streaming: CSV 50k" },
-        { id: "io_in_tx", label: "Gargalo: I/O in TX" },
-      ],
-      presState.c2Scenario,
-      (id) => {
-        presState.c2Scenario = id;
-        renderChart2();
-      }
-    );
+    makePills("c2-scenarios", [
+      { id: "crud_read", label: "CRUD Read" }, { id: "crud_write", label: "CRUD Write" }, { id: "join_report", label: "Join 4x" },
+      { id: "fts_search", label: "FTS Search" }, { id: "tx_orders", label: "TX Orders" }, { id: "csv_export", label: "CSV 50k" }, { id: "io_in_tx", label: "I/O in TX" },
+    ], st.c2Scenario, (id) => { st.c2Scenario = id; renderChart2(); });
     document.getElementById("c2-axis2").addEventListener("change", renderChart2);
     renderChart2();
 
-    // Chart 3 controls
-    document.querySelectorAll("#c3-mode .seg-btn").forEach((b) => {
-      b.addEventListener("click", () => {
-        document.querySelectorAll("#c3-mode .seg-btn").forEach((x) => x.classList.remove("active"));
-        b.classList.add("active");
-        presState.c3Mode = b.getAttribute("data-mode");
-        renderChart3();
-      });
-    });
-    makePills("c3-scenarios", SCENARIOS.map((s) => ({ id: s.id, label: s.short })), presState.c3Scenario, (id) => {
-      presState.c3Scenario = id;
+    document.querySelectorAll("#c3-mode .seg-btn").forEach((b) => b.addEventListener("click", () => {
+      document.querySelectorAll("#c3-mode .seg-btn").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      st.c3Mode = b.getAttribute("data-mode");
       renderChart3();
-    });
+    }));
+    makePills("c3-scenarios", SCENARIOS.map((s) => ({ id: s.id, label: s.short })), st.c3Scenario, (id) => { st.c3Scenario = id; renderChart3(); });
     document.getElementById("c3-axis2").addEventListener("change", renderChart3);
     renderChart3();
 
-    // Chart 4 controls
-    document.querySelectorAll("#c4-pair .seg-btn").forEach((b) => {
-      b.addEventListener("click", () => {
-        document.querySelectorAll("#c4-pair .seg-btn").forEach((x) => x.classList.remove("active"));
-        b.classList.add("active");
-        presState.c4Pair = b.getAttribute("data-pair");
-        renderChart4();
-      });
-    });
+    document.querySelectorAll("#c4-pair .seg-btn").forEach((b) => b.addEventListener("click", () => {
+      document.querySelectorAll("#c4-pair .seg-btn").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      st.c4Pair = b.getAttribute("data-pair");
+      renderChart4();
+    }));
     renderChart4();
 
-    // Chart 5 controls
-    document.querySelectorAll("#c5-db .seg-btn").forEach((b) => {
-      b.addEventListener("click", () => {
-        document.querySelectorAll("#c5-db .seg-btn").forEach((x) => x.classList.remove("active"));
-        b.classList.add("active");
-        presState.c5Db = b.getAttribute("data-db");
-        renderChart5();
-      });
-    });
+    document.querySelectorAll("#c5-db .seg-btn").forEach((b) => b.addEventListener("click", () => {
+      document.querySelectorAll("#c5-db .seg-btn").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      st.c5Db = b.getAttribute("data-db");
+      renderChart5();
+    }));
     renderChart5();
 
-    // Chart 6 & 7 controls
     document.getElementById("c6-scenario").addEventListener("change", renderChart6);
     document.getElementById("c6-axis2").addEventListener("change", renderChart6);
     renderChart6();
@@ -1895,18 +1235,12 @@
     document.getElementById("c7-axis2").addEventListener("change", renderChart7);
     renderChart7();
 
-    // Tab 2 & Tab 3 init
     initExplorer();
     initDataTab();
     document.getElementById("tab-data-count").textContent = String(RUNS.length);
 
-    // Header downloads
-    document.getElementById("btn-download-data").addEventListener("click", () => {
-      downloadBlob(JSON.stringify(DATA, null, 2), "manybench-dados.json", "application/json;charset=utf-8");
-    });
-    document.getElementById("btn-download-presentation").addEventListener("click", () => {
-      downloadBlob(generatePresentationHTML(), "manybench-apresentacao.html", "text/html;charset=utf-8");
-    });
+    document.getElementById("btn-download-data").addEventListener("click", () => downloadBlob(JSON.stringify(DATA, null, 2), "manybench-dados.json", "application/json;charset=utf-8"));
+    document.getElementById("btn-download-presentation").addEventListener("click", () => downloadBlob(generatePresentationHTML(), "manybench-apresentacao.html", "text/html;charset=utf-8"));
   }
 
   document.addEventListener("DOMContentLoaded", init);

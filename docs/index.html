@@ -1,50 +1,34 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-theme="dark">
+<html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ManyBench — Benchmark de Backends e Bancos em 0.5 vCPU</title>
-  <meta name="description" content="Benchmark completo com 28 configurações e 213 execuções comparando Rust, Go, Node.js e Java em SQLite, PostgreSQL 17, MySQL 8.4 e MongoDB 8 sob 0.5 vCPU ARM64." />
+  <title>ManyBench: Benchmark em 0.5 vCPU ARM64</title>
+  <meta name="description" content="Benchmark com 28 configurações e 213 execuções comparando Rust, Go, Node.js e Java em SQLite, PostgreSQL 17, MySQL 8.4 e MongoDB 8 sob 0.5 vCPU." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header class="site-header">
-    <div class="container header-inner">
+    <div class="container header-top">
       <div class="brand">
-        <div class="brand-title-row">
-          <h1>ManyBench</h1>
-          <span class="badge-muted">ARM64 · K3s · 0.5 vCPU</span>
-        </div>
-        <p class="brand-sub">28 configurações · 213 execuções · 7 stacks · 4 bancos · telemetria cgroup v2</p>
+        <h1>ManyBench</h1>
+        <span class="meta-line">28 configs · 213 execuções · ARM64 K3s · 0.5 vCPU</span>
       </div>
-
       <div class="header-actions">
-        <button id="btn-download-presentation" class="btn btn-primary" type="button" title="Baixar apresentação completa com gráficos, análises e resumo técnico em HTML pronto para leitura ou PDF">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg>
-          <span>Baixar Apresentação</span>
-        </button>
-        <button id="btn-download-data" class="btn btn-secondary" type="button" title="Baixar todos os 213 resultados completos e metadados em JSON">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <span>Baixar Dados (.json)</span>
-        </button>
-        <button id="btn-theme" class="btn btn-icon" type="button" aria-label="Alternar tema claro/escuro" title="Alternar modo claro/escuro">
-          <span id="theme-label">Claro</span>
-        </button>
+        <button id="btn-download-presentation" class="btn btn-primary" type="button">Baixar apresentação</button>
+        <button id="btn-download-data" class="btn" type="button">Baixar dados (.json)</button>
       </div>
     </div>
 
-    <nav class="tab-bar" aria-label="Seções principais">
-      <div class="container tab-bar-inner">
+    <nav class="tab-bar" aria-label="Navegação principal">
+      <div class="container">
         <div class="tabs" role="tablist">
-          <button class="tab-btn active" role="tab" aria-selected="true" data-tab="apresentacao" id="tab-apresentacao">
-            1. Apresentação
-          </button>
-          <button class="tab-btn" role="tab" aria-selected="false" data-tab="explorador" id="tab-explorador">
-            2. Explorador de Gráficos
-          </button>
-          <button class="tab-btn" role="tab" aria-selected="false" data-tab="dados" id="tab-dados">
-            3. Todos os Dados <span class="tab-count" id="tab-data-count">213</span>
-          </button>
+          <button class="tab-btn active" role="tab" aria-selected="true" data-tab="apresentacao" id="tab-apresentacao">Apresentação</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="explorador" id="tab-explorador">Explorador</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="dados" id="tab-dados">Dados <span class="tab-count" id="tab-data-count">213</span></button>
           <div class="tab-indicator" aria-hidden="true"></div>
         </div>
       </div>
@@ -52,597 +36,459 @@
   </header>
 
   <main class="container main-content">
-    <!-- ==================== ABA 1: APRESENTAÇÃO ==================== -->
+    <!-- ==================== APRESENTAÇÃO ==================== -->
     <section id="panel-apresentacao" class="tab-panel active" role="tabpanel" aria-labelledby="tab-apresentacao">
-      <nav class="subnav" aria-label="Navegação da apresentação">
+      <nav class="anchor-nav" aria-label="Seções da apresentação">
         <a href="#sec-resumo">Resumo</a>
-        <a href="#sec-ambiente">Ambiente e Testes</a>
-        <a href="#sec-resultados">Resultados e Gráficos</a>
-        <a href="#sec-comparativos">Pontos Fortes e Fracos</a>
-        <a href="#sec-ressalvas">Ressalvas e Problemas</a>
+        <a href="#sec-ambiente">Ambiente</a>
+        <a href="#sec-graficos">Gráficos</a>
+        <a href="#sec-comparativos">DBs e Stacks</a>
+        <a href="#sec-ressalvas">Ressalvas</a>
       </nav>
 
-      <!-- 1. RESUMO -->
-      <section id="sec-resumo" class="doc-section">
-        <div class="section-head">
-          <h2>Resumo direto do que descobrimos</h2>
-          <p class="lead">
-            Colocamos <strong>7 backends reais</strong> e <strong>4 bancos de dados</strong> sob o mesmo teto rígido de <strong>0.5 vCPU</strong> em um servidor ARM64 enxuto, executando o mesmo contrato HTTP em 8 cenários do dia a dia — de leituras simples a transações com chamada externa, relatórios com 4 tabelas, streaming de CSV e uploads em disco.
-          </p>
-        </div>
-
-        <div class="kpi-strip" id="kpi-strip"></div>
-
-        <div class="findings-list" id="headline-findings"></div>
+      <!-- RESUMO -->
+      <section id="sec-resumo" class="section">
+        <div class="stat-strip" id="stat-strip"></div>
+        <ul class="takeaways" id="headline-findings"></ul>
       </section>
 
-      <!-- 2. AMBIENTE E FUNCIONALIDADES TESTADAS -->
-      <section id="sec-ambiente" class="doc-section">
-        <div class="section-head">
-          <h2>Funcionalidades testadas e ambientes</h2>
-          <p class="lead">
-            Todas as aplicações implementam exatamente a mesma API REST (<code>SPEC.md</code>), usam o mesmo conjunto determinístico de <strong>65.050 linhas</strong> e passaram por um verificador automático antes das medições.
-          </p>
-        </div>
+      <!-- AMBIENTE E TESTES -->
+      <section id="sec-ambiente" class="section">
+        <h2>Ambiente e cenários</h2>
 
-        <div class="grid-2">
-          <div class="card">
-            <h3>Infraestrutura e limites reais</h3>
-            <dl class="spec-list" id="env-specs"></dl>
-          </div>
-          <div class="card">
-            <h3>Base de dados idêntica (65.050 linhas)</h3>
-            <div class="table-wrap compact">
-              <table class="simple-table" id="dataset-table">
-                <thead>
-                  <tr><th>Tabela / Coleção</th><th class="num">Linhas</th><th>Papel nos testes</th></tr>
-                </thead>
-                <tbody></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        <div class="card mt-20">
-          <h3>Os 8 cenários testados</h3>
-          <p class="muted mb-12">Cada cenário representa uma operação comum em sistemas web reais, medindo vazão (RPS), latência (p50, p95, p99), uso exato de CPU por requisição (µs/req) e RAM.</p>
-          <div class="table-wrap">
-            <table class="simple-table" id="scenarios-table">
-              <thead>
-                <tr>
-                  <th>Cenário</th>
-                  <th>Tipo</th>
-                  <th>Endpoint</th>
-                  <th class="num">Concorrência</th>
-                  <th>Duração</th>
-                  <th>O que coloca à prova</th>
-                </tr>
-              </thead>
-              <tbody></tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="grid-2 mt-20">
-          <div class="card">
-            <h3>Caminhos de rede testados</h3>
-            <div id="networks-list" class="stack-list"></div>
-          </div>
-          <div class="card">
-            <h3>Matriz de cobertura (Stack × Banco × Ambiente)</h3>
-            <p class="muted mb-12">Nem toda combinação foi rodada em todos os ambientes — priorizamos os pares mais informativos.</p>
-            <div class="table-wrap compact">
-              <table class="simple-table matrix-table" id="coverage-table">
-                <thead>
-                  <tr>
-                    <th>Stack</th>
-                    <th>SQLite</th>
-                    <th>PostgreSQL 17</th>
-                    <th>MySQL 8.4</th>
-                    <th>MongoDB 8</th>
-                  </tr>
-                </thead>
-                <tbody></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 3. RESULTADOS PRINCIPAIS E GRÁFICOS -->
-      <section id="sec-resultados" class="doc-section">
-        <div class="section-head">
-          <h2>Resultados principais e análise dos gráficos</h2>
-          <p class="lead">
-            Todos os gráficos abaixo são interativos. Você pode trocar o cenário e <strong>adicionar um segundo eixo</strong> (latência, CPU por requisição ou memória) para enxergar o custo real por trás do RPS.
-          </p>
-        </div>
-
-        <!-- Chart 3.1: Visão geral por cenário -->
-        <article class="chart-card">
-          <div class="chart-header">
-            <div>
-              <h3>1. Ranking geral em Loopback (0.5 vCPU)</h3>
-              <p class="muted">Compare todas as stacks e bancos lado a lado no mesmo cenário. Ative o 2º eixo para ver latência, CPU/req ou RAM junto com o RPS.</p>
-            </div>
-            <div class="chart-controls">
-              <label class="control-inline">
-                <span>2º eixo</span>
-                <select id="c1-axis2">
-                  <option value="">Desligado</option>
-                  <option value="p50_ms">Latência p50 (ms)</option>
-                  <option value="p99_ms">Latência p99 (ms)</option>
-                  <option value="total_cpu_us_per_req" selected>CPU total (µs/req)</option>
-                  <option value="api_mem_cur_mb">RAM API atual (MB)</option>
-                </select>
-              </label>
-              <label class="toggle-chip">
-                <input type="checkbox" id="c1-include-1000m" />
-                <span>+ SQLite 1000m</span>
-              </label>
-              <label class="toggle-chip">
-                <input type="checkbox" id="c1-include-cold" />
-                <span>+ Java frio</span>
-              </label>
-            </div>
-          </div>
-          <div class="pill-group" id="c1-scenarios" role="group" aria-label="Cenário do gráfico geral"></div>
-          <div class="chart-stage" id="chart-overview"></div>
-          <div class="chart-note" id="c1-analysis"></div>
-        </article>
-
-        <!-- Chart 3.2: SQLite vs Postgres (Simples vs Complexo + 500m -> 1000m) -->
-        <article class="chart-card">
-          <div class="chart-header">
-            <div>
-              <h3>2. SQLite vs PostgreSQL 17: simples vs complexo e o salto 0.5 → 1.0 vCPU</h3>
-              <p class="muted">SQLite embarcado em <code>500m</code> usa metade da CPU total do Postgres (<code>500m API + 500m DB</code>). Em <code>1000m</code>, ambos disputam com o mesmo orçamento de 1.0 vCPU.</p>
-            </div>
-            <div class="chart-controls">
-              <label class="control-inline">
-                <span>2º eixo</span>
-                <select id="c2-axis2">
-                  <option value="">Desligado</option>
-                  <option value="total_cpu_us_per_req" selected>CPU total (µs/req)</option>
-                  <option value="p50_ms">Latência p50 (ms)</option>
-                </select>
-              </label>
-            </div>
-          </div>
-          <div class="pill-group" id="c2-scenarios" role="group" aria-label="Cenário SQLite vs Postgres"></div>
-          <div class="chart-stage" id="chart-sqlite-pg"></div>
-          <div class="chart-note" id="c2-analysis"></div>
-        </article>
-
-        <!-- Chart 3.3: 4 Bancos de Dados -->
-        <article class="chart-card">
-          <div class="chart-header">
-            <div>
-              <h3>3. Comparação direta dos 4 bancos (SQLite, PostgreSQL 17, MySQL 8.4, MongoDB 8)</h3>
-              <p class="muted">Alterne entre a visão das stacks compiladas (Rust &amp; Go) e a visão completa do Node Express incluindo o bônus MongoDB 8.</p>
-            </div>
-            <div class="chart-controls">
-              <div class="segmented" id="c3-mode">
-                <button type="button" class="seg-btn active" data-mode="compiled">Rust &amp; Go (SQL)</button>
-                <button type="button" class="seg-btn" data-mode="express4">Express (4 DBs incl. Mongo)</button>
-              </div>
-              <label class="control-inline">
-                <span>2º eixo</span>
-                <select id="c3-axis2">
-                  <option value="">Desligado</option>
-                  <option value="db_mem_cur_mb">RAM DB atual (MB)</option>
-                  <option value="total_cpu_us_per_req">CPU total (µs/req)</option>
-                  <option value="p50_ms">Latência p50 (ms)</option>
-                </select>
-              </label>
-            </div>
-          </div>
-          <div class="pill-group" id="c3-scenarios"></div>
-          <div class="chart-stage" id="chart-dbs"></div>
-          <div class="chart-note" id="c3-analysis"></div>
-        </article>
-
-        <!-- Chart 3.4: Frameworks & Java Cold vs Warm -->
-        <div class="grid-2">
-          <article class="chart-card">
-            <div class="chart-header">
-              <div>
-                <h3>4. Imposto de framework: Go e Node.js</h3>
-                <p class="muted"><code>net/http</code> vs <code>Gin</code> (SQLite) e <code>Express</code> vs <code>NestJS + TypeORM</code> (SQLite e Postgres).</p>
-              </div>
-              <div class="chart-controls">
-                <div class="segmented" id="c4-pair">
-                  <button type="button" class="seg-btn active" data-pair="node-sqlite">Node · SQLite</button>
-                  <button type="button" class="seg-btn" data-pair="node-pg">Node · PG</button>
-                  <button type="button" class="seg-btn" data-pair="go-sqlite">Go · SQLite</button>
-                </div>
-              </div>
-            </div>
-            <div class="chart-stage" id="chart-frameworks"></div>
-            <div class="chart-note" id="c4-analysis"></div>
-          </article>
-
-          <article class="chart-card">
-            <div class="chart-header">
-              <div>
-                <h3>5. Java 25 + Spring Boot 4: JVM fria vs aquecida</h3>
-                <p class="muted">Sob <code>0.5 vCPU</code>, o compilador JIT (C2) disputa CPU com requisições por 20–40s, criando um abismo de 3×–5,4× até aquecer.</p>
-              </div>
-              <div class="chart-controls">
-                <div class="segmented" id="c5-db">
-                  <button type="button" class="seg-btn active" data-db="postgres">PostgreSQL 17</button>
-                  <button type="button" class="seg-btn" data-db="mysql">MySQL 8.4</button>
-                </div>
-              </div>
-            </div>
-            <div class="chart-stage" id="chart-java-warm"></div>
-            <div class="chart-note" id="c5-analysis"></div>
-          </article>
-        </div>
-
-        <!-- Chart 3.5 & 3.6: Rede Real + Postgres TLS -->
-        <div class="grid-2">
-          <article class="chart-card">
-            <div class="chart-header">
-              <div>
-                <h3>6. Rede real: Loopback vs Tailscale (~23 ms) vs WAN (~166 ms)</h3>
-                <p class="muted">A latência de rede nivela o RPS por conta da Lei de Little, mas ligue o 2º eixo para ver que a economia de CPU continua real.</p>
-              </div>
-              <div class="chart-controls">
-                <label class="control-inline">
-                  <span>Cenário</span>
-                  <select id="c6-scenario">
-                    <option value="crud_read" selected>CRUD Read</option>
-                    <option value="tx_orders">TX Orders</option>
-                    <option value="join_report">Join 4x</option>
-                    <option value="fts_search">FTS Search</option>
-                    <option value="io_in_tx">I/O in TX</option>
-                    <option value="image_upload">Upload 256KB</option>
-                    <option value="csv_export">CSV 50k (ver cache CDN)</option>
-                  </select>
-                </label>
-                <label class="toggle-chip">
-                  <input type="checkbox" id="c6-axis2" checked />
-                  <span>+ Eixo CPU (cores)</span>
-                </label>
-              </div>
-            </div>
-            <div class="chart-stage" id="chart-network"></div>
-            <div class="chart-note" id="c6-analysis"></div>
-          </article>
-
-          <article class="chart-card">
-            <div class="chart-header">
-              <div>
-                <h3>7. Custo do TLS interno no PostgreSQL (ARM64)</h3>
-                <p class="muted"><code>go-stdlib + PostgreSQL 17</code> em conexões persistentes no pool: <code>sslmode=disable</code> vs <code>sslmode=require</code>.</p>
-              </div>
-              <div class="chart-controls">
-                <label class="toggle-chip">
-                  <input type="checkbox" id="c7-axis2" checked />
-                  <span>+ Eixo Delta CPU (%)</span>
-                </label>
-              </div>
-            </div>
-            <div class="chart-stage" id="chart-tls"></div>
-            <div class="chart-note" id="c7-analysis"></div>
-          </article>
-        </div>
-
-        <!-- Technical summary table -->
-        <div class="card mt-20">
-          <h3>Resumo técnico: eficiência de CPU e vencedores por cenário (Loopback 500m)</h3>
-          <p class="muted mb-12">Menor <code>µs CPU/req</code> significa mais requisições por real gasto em vCPU. Memória exibida usa <code>mem_current_mb</code> em <code>crud_read</code> (sem distorção de page cache).</p>
-          <div class="table-wrap">
-            <table class="simple-table" id="summary-winners-table">
-              <thead>
-                <tr>
-                  <th>Cenário</th>
-                  <th>Maior RPS (500m)</th>
-                  <th>Mais eficiente (CPU/req)</th>
-                  <th>Melhor com DB Externo</th>
-                  <th>Maior custo (CPU/req)</th>
-                </tr>
-              </thead>
-              <tbody></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <!-- 4. PONTOS FORTES, FRACOS E COMPARAÇÕES -->
-      <section id="sec-comparativos" class="doc-section">
-        <div class="section-head">
-          <h2>Pontos fortes, fracos e comparações</h2>
-          <p class="lead">
-            Síntese direta do comportamento observado em cada banco de dados e cada tecnologia de backend sob restrição real de recursos.
-          </p>
-        </div>
-
-        <h3 class="subhead">Bancos de dados</h3>
-        <div class="pros-cons-grid" id="db-cards"></div>
-
-        <h3 class="subhead mt-28">Linguagens, frameworks e drivers</h3>
-        <div class="pros-cons-grid" id="stack-cards"></div>
-
-        <div class="card mt-24">
-          <h3>Guia prático: o que escolher em ambientes enxutos (&le; 1 vCPU)</h3>
-          <div class="table-wrap">
-            <table class="simple-table">
-              <thead>
-                <tr>
-                  <th>Tipo de sistema</th>
-                  <th>Combinação recomendada</th>
-                  <th>Por quê</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><strong>App single-node focado em leitura</strong><br /><span class="muted">Painéis, CMS, catálogos, APIs internas</span></td>
-                  <td><strong>Rust ou Go + SQLite (WAL)</strong><br /><span class="muted">(ou Express + better-sqlite3 p/ joins)</span></td>
-                  <td>Até 3,5× mais RPS em leitura simples e 7× em joins com 1.0 vCPU total, 25–56 MB de RAM e zero latência de rede — desde que nunca haja I/O dentro de transação.</td>
-                </tr>
-                <tr>
-                  <td><strong>SaaS multi-usuário / múltiplas réplicas</strong><br /><span class="muted">Escrita concorrente, integrações externas</span></td>
-                  <td><strong>Go (stdlib ou Gin) ou Rust + PostgreSQL 17</strong></td>
-                  <td>Arranque instantâneo, 5–14 MB de RAM na API, escala 14,7× mais que SQLite em transações com I/O e vence MySQL 8.4 em todos os testes com metade da RAM.</td>
-                </tr>
-                <tr>
-                  <td><strong>Time JavaScript / TypeScript</strong><br /><span class="muted">Produtividade em Node 24</span></td>
-                  <td><strong>Express 5</strong> (APIs simples / baixa RAM)<br /><strong>NestJS</strong> (quando o gargalo é o banco)</td>
-                  <td>Express entrega ~2× mais RPS e metade da RAM em CRUD simples. Em consultas pesadas no Postgres, a penalidade do NestJS cai para ~5–15%.</td>
-                </tr>
-                <tr>
-                  <td><strong>Ecossistema Java / Spring Boot</strong><br /><span class="muted">Serviços corporativos na JVM</span></td>
-                  <td><strong>Java 25 + Spring Boot 4 + JdbcTemplate</strong><br /><span class="muted">(com burst de CPU no boot ou Native/CRaC)</span></td>
-                  <td>Depois de quente, briga de igual para igual em joins (#1 no Postgres: 139,4 RPS) e transações. Evite teto fixo de 500m sem burst se houver autoscale frequente.</td>
-                </tr>
-                <tr>
-                  <td><strong>Documentos independentes / alta escrita</strong><br /><span class="muted">Catálogos desnormalizados, eventos</span></td>
-                  <td><strong>MongoDB 8</strong> (com Replica Set p/ ACID)</td>
-                  <td>Rápido em escrita de documento único (590 RPS), mas evite se o modelo exigir joins multi-coleção (<code>$lookup</code> caiu para 16 RPS) ou exportações grandes.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <!-- 5. RESSALVAS, PROBLEMAS E INCONSISTÊNCIAS -->
-      <section id="sec-ressalvas" class="doc-section">
-        <div class="section-head">
-          <h2>Problemas, ressalvas e inconsistências encontradas</h2>
-          <p class="lead">
-            Durante a auditoria dos 213 arquivos de telemetria, dos scripts de coleta e do código das 7 stacks, encontramos <strong>9 pontos</strong> que afetam a leitura exata de alguns números e devem ser ajustados na próxima rodada de testes.
-          </p>
-        </div>
-        <div class="caveats-list" id="caveats-list"></div>
-      </section>
-    </section>
-
-    <!-- ==================== ABA 2: EXPLORADOR DE GRÁFICOS ==================== -->
-    <section id="panel-explorador" class="tab-panel" role="tabpanel" aria-labelledby="tab-explorador" hidden>
-      <div class="section-head">
-        <h2>Explorador interativo de gráficos</h2>
-        <p class="lead">
-          Monte suas próprias comparações sobre todas as 213 execuções. Adicione um 2º eixo ao gráfico de barras ou compare duas métricas diretamente no gráfico de dispersão (trade-off).
-        </p>
-      </div>
-
-      <div class="card explorer-controls">
-        <div class="controls-row">
-          <label class="field">
-            <span>Cenário</span>
-            <select id="exp-scenario"></select>
-          </label>
-          <label class="field">
-            <span>Rede</span>
-            <select id="exp-net">
-              <option value="loopback" selected>Cluster Loopback</option>
-              <option value="tailscale">Tailscale HTTPS (~23 ms)</option>
-              <option value="wan-cf">WAN + Cloudflare (~166 ms)</option>
-              <option value="loopback-tls">Loopback + PG TLS</option>
-              <option value="all">Todas as redes</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Limite de CPU</span>
-            <select id="exp-cpu">
-              <option value="all" selected>500m e 1000m</option>
-              <option value="500m">Apenas 500m</option>
-              <option value="1000m">Apenas 1000m</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Eixo 1 (Barras)</span>
-            <select id="exp-metric1">
-              <option value="rps" selected>Vazão (RPS)</option>
-              <option value="p50_ms">Latência p50 (ms)</option>
-              <option value="p95_ms">Latência p95 (ms)</option>
-              <option value="p99_ms">Latência p99 (ms)</option>
-              <option value="total_cpu_us_per_req">CPU total (µs/req)</option>
-              <option value="api_mem_cur_mb">RAM API atual (MB)</option>
-              <option value="api_mem_peak_mb">RAM API pico (MB)</option>
-              <option value="db_mem_cur_mb">RAM DB atual (MB)</option>
-              <option value="mb_per_sec">Transferência (MB/s)</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Eixo 2 (Linha / Pontos)</span>
-            <select id="exp-metric2">
-              <option value="">Desligado</option>
-              <option value="p50_ms" selected>Latência p50 (ms)</option>
-              <option value="p99_ms">Latência p99 (ms)</option>
-              <option value="total_cpu_us_per_req">CPU total (µs/req)</option>
-              <option value="api_cores">CPU API (cores)</option>
-              <option value="db_cores">CPU DB (cores)</option>
-              <option value="api_mem_cur_mb">RAM API atual (MB)</option>
-              <option value="db_mem_cur_mb">RAM DB atual (MB)</option>
-              <option value="api_throttled_pct">Throttling API (%)</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Ordenação</span>
-            <select id="exp-sort">
-              <option value="desc" selected>Maior primeiro</option>
-              <option value="asc">Menor primeiro</option>
-              <option value="name">Por nome</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="filter-chips-row">
-          <div class="chip-group">
-            <span class="chip-label">Bancos:</span>
-            <div id="exp-db-chips" class="chips"></div>
-          </div>
-          <div class="chip-group">
-            <span class="chip-label">Opções:</span>
-            <label class="toggle-chip"><input type="checkbox" id="exp-hide-cold" checked /><span>Ocultar Java frio</span></label>
-            <label class="toggle-chip"><input type="checkbox" id="exp-hide-cdn" /><span>Ocultar cache CDN</span></label>
-          </div>
-        </div>
-      </div>
-
-      <article class="chart-card mt-20">
-        <div class="chart-header">
+        <div class="two-col">
           <div>
-            <h3 id="exp-bar-title">Comparativo personalizado</h3>
-            <p class="muted" id="exp-bar-sub"></p>
+            <h3>Infraestrutura</h3>
+            <dl class="kv-list" id="env-specs"></dl>
           </div>
-          <div class="chart-legend" id="exp-bar-legend"></div>
-        </div>
-        <div class="chart-stage" id="chart-explorer-bar"></div>
-      </article>
-
-      <article class="chart-card mt-20">
-        <div class="chart-header">
           <div>
-            <h3>Dispersão: relação entre duas métricas (trade-off)</h3>
-            <p class="muted">Enxergue eficiência real cruzando vazão contra custo de CPU, latência ou consumo de RAM no mesmo recorte de filtros acima.</p>
-          </div>
-          <div class="chart-controls">
-            <label class="control-inline">
-              <span>Eixo X</span>
-              <select id="exp-scatter-x">
-                <option value="total_cpu_us_per_req" selected>CPU total (µs/req)</option>
-                <option value="api_mem_cur_mb">RAM API atual (MB)</option>
-                <option value="p50_ms">Latência p50 (ms)</option>
-                <option value="api_cores">CPU API (cores)</option>
-                <option value="vm_cpu_pct">CPU da VM (%)</option>
-              </select>
-            </label>
-            <label class="control-inline">
-              <span>Eixo Y</span>
-              <select id="exp-scatter-y">
-                <option value="rps" selected>Vazão (RPS)</option>
-                <option value="p99_ms">Latência p99 (ms)</option>
-                <option value="p50_ms">Latência p50 (ms)</option>
-                <option value="mb_per_sec">Transferência (MB/s)</option>
-              </select>
-            </label>
-            <label class="toggle-chip">
-              <input type="checkbox" id="exp-scatter-log" />
-              <span>Escala log no X</span>
-            </label>
+            <h3>Redes testadas</h3>
+            <dl class="kv-list" id="networks-list"></dl>
           </div>
         </div>
-        <div class="chart-stage" id="chart-explorer-scatter"></div>
-      </article>
-    </section>
 
-    <!-- ==================== ABA 3: TODOS OS DADOS ==================== -->
-    <section id="panel-dados" class="tab-panel" role="tabpanel" aria-labelledby="tab-dados" hidden>
-      <div class="section-head">
-        <h2>Todos os dados (213 execuções)</h2>
-        <p class="lead">
-          Clique em qualquer coluna para ordenar e <strong>clique em qualquer linha</strong> para abrir a telemetria completa do cgroup v2 (user vs system CPU, throttling, memória atual vs pico, todos os percentis e alertas).
-        </p>
-      </div>
-
-      <div class="card data-toolbar">
-        <div class="controls-row">
-          <label class="field field-grow">
-            <span>Buscar</span>
-            <input type="search" id="data-search" placeholder="Filtrar por label, stack, banco, cenário..." />
-          </label>
-          <label class="field">
-            <span>Cenário</span>
-            <select id="data-scenario"><option value="">Todos (8)</option></select>
-          </label>
-          <label class="field">
-            <span>Banco</span>
-            <select id="data-db"><option value="">Todos (4)</option></select>
-          </label>
-          <label class="field">
-            <span>Stack</span>
-            <select id="data-stack"><option value="">Todas (7)</option></select>
-          </label>
-          <label class="field">
-            <span>Rede</span>
-            <select id="data-net"><option value="">Todas (4)</option></select>
-          </label>
-          <label class="field">
-            <span>CPU</span>
-            <select id="data-cpu">
-              <option value="">Todas</option>
-              <option value="500m">500m</option>
-              <option value="1000m">1000m</option>
-            </select>
-          </label>
-        </div>
-        <div class="data-toolbar-footer">
-          <div class="data-toolbar-left">
-            <span id="data-count-label" class="muted">Exibindo 213 de 213 execuções</span>
-            <label class="toggle-chip">
-              <input type="checkbox" id="data-only-flagged" />
-              <span>Apenas com ressalvas</span>
-            </label>
-          </div>
-          <div class="data-toolbar-right">
-            <button id="btn-export-csv" class="btn btn-secondary btn-sm" type="button">Exportar filtro (.csv)</button>
-            <button id="btn-reset-filters" class="btn btn-ghost btn-sm" type="button">Limpar filtros</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="card mt-16 p-0">
-        <div class="table-wrap full-data-wrap">
-          <table class="data-table" id="all-data-table">
+        <h3 class="mt-32">Cenários (base fixa de 65.050 linhas)</h3>
+        <div class="table-wrap">
+          <table class="clean-table" id="scenarios-table">
             <thead>
               <tr>
-                <th data-sort="label">Configuração</th>
-                <th data-sort="scenario">Cenário</th>
-                <th data-sort="db">Banco</th>
-                <th data-sort="net">Rede</th>
-                <th data-sort="cpu_limit">CPU</th>
-                <th data-sort="rps" class="num">RPS</th>
-                <th data-sort="p50_ms" class="num">p50 (ms)</th>
-                <th data-sort="p99_ms" class="num">p99 (ms)</th>
-                <th data-sort="total_cpu_us_per_req" class="num">CPU µs/req</th>
-                <th data-sort="api_cores" class="num">API cores</th>
-                <th data-sort="db_cores" class="num">DB cores</th>
-                <th data-sort="api_mem_cur_mb" class="num">RAM API</th>
-                <th data-sort="db_mem_cur_mb" class="num">RAM DB</th>
-                <th data-sort="vm_cpu_pct" class="num">VM %</th>
-                <th>Notas</th>
+                <th>Cenário</th>
+                <th>Endpoint</th>
+                <th class="num">Conc.</th>
+                <th>Tempo</th>
+                <th>Foco</th>
               </tr>
             </thead>
             <tbody></tbody>
           </table>
         </div>
+
+        <h3 class="mt-32">Cobertura testada</h3>
+        <div class="table-wrap">
+          <table class="clean-table" id="coverage-table">
+            <thead>
+              <tr>
+                <th>Stack</th>
+                <th>SQLite</th>
+                <th>PostgreSQL 17</th>
+                <th>MySQL 8.4</th>
+                <th>MongoDB 8</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- RESULTADOS E GRÁFICOS -->
+      <section id="sec-graficos" class="section">
+        <h2>Resultados e gráficos</h2>
+
+        <!-- 1. Ranking geral -->
+        <div class="chart-block">
+          <div class="chart-head">
+            <h3>Ranking em loopback (0.5 vCPU)</h3>
+            <div class="controls">
+              <label class="ctrl-select">
+                <span>2º eixo</span>
+                <select id="c1-axis2">
+                  <option value="">Off</option>
+                  <option value="p50_ms">p50 (ms)</option>
+                  <option value="p99_ms">p99 (ms)</option>
+                  <option value="total_cpu_us_per_req" selected>CPU (µs/req)</option>
+                  <option value="api_mem_cur_mb">RAM API (MB)</option>
+                </select>
+              </label>
+              <label class="ctrl-check"><input type="checkbox" id="c1-include-1000m" /><span>SQLite 1000m</span></label>
+              <label class="ctrl-check"><input type="checkbox" id="c1-include-cold" /><span>Java frio</span></label>
+            </div>
+          </div>
+          <div class="pills" id="c1-scenarios"></div>
+          <div class="chart-frame" id="chart-overview"></div>
+          <p class="chart-caption" id="c1-analysis"></p>
+        </div>
+
+        <!-- 2. SQLite vs Postgres -->
+        <div class="chart-block">
+          <div class="chart-head">
+            <h3>SQLite (500m e 1000m) vs PostgreSQL 17 (500m + 500m)</h3>
+            <div class="controls">
+              <label class="ctrl-select">
+                <span>2º eixo</span>
+                <select id="c2-axis2">
+                  <option value="">Off</option>
+                  <option value="total_cpu_us_per_req" selected>CPU (µs/req)</option>
+                  <option value="p50_ms">p50 (ms)</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="pills" id="c2-scenarios"></div>
+          <div class="chart-frame" id="chart-sqlite-pg"></div>
+          <p class="chart-caption" id="c2-analysis"></p>
+        </div>
+
+        <!-- 3. 4 Bancos -->
+        <div class="chart-block">
+          <div class="chart-head">
+            <h3>Bancos frente a frente</h3>
+            <div class="controls">
+              <div class="seg" id="c3-mode">
+                <button type="button" class="seg-btn active" data-mode="compiled">Rust &amp; Go</button>
+                <button type="button" class="seg-btn" data-mode="express4">Node (incl. Mongo)</button>
+              </div>
+              <label class="ctrl-select">
+                <span>2º eixo</span>
+                <select id="c3-axis2">
+                  <option value="">Off</option>
+                  <option value="db_mem_cur_mb">RAM DB (MB)</option>
+                  <option value="total_cpu_us_per_req">CPU (µs/req)</option>
+                  <option value="p50_ms">p50 (ms)</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="pills" id="c3-scenarios"></div>
+          <div class="chart-frame" id="chart-dbs"></div>
+          <p class="chart-caption" id="c3-analysis"></p>
+        </div>
+
+        <!-- 4 & 5. Frameworks e Java -->
+        <div class="two-col chart-pair">
+          <div class="chart-block">
+            <div class="chart-head">
+              <h3>Custo de framework</h3>
+              <div class="seg" id="c4-pair">
+                <button type="button" class="seg-btn active" data-pair="node-sqlite">Node SQLite</button>
+                <button type="button" class="seg-btn" data-pair="node-pg">Node PG</button>
+                <button type="button" class="seg-btn" data-pair="go-sqlite">Go SQLite</button>
+              </div>
+            </div>
+            <div class="chart-frame" id="chart-frameworks"></div>
+            <p class="chart-caption" id="c4-analysis"></p>
+          </div>
+
+          <div class="chart-block">
+            <div class="chart-head">
+              <h3>Java 25: JVM fria vs aquecida</h3>
+              <div class="seg" id="c5-db">
+                <button type="button" class="seg-btn active" data-db="postgres">Postgres</button>
+                <button type="button" class="seg-btn" data-db="mysql">MySQL</button>
+              </div>
+            </div>
+            <div class="chart-frame" id="chart-java-warm"></div>
+            <p class="chart-caption" id="c5-analysis"></p>
+          </div>
+        </div>
+
+        <!-- 6 & 7. Rede Real e TLS -->
+        <div class="two-col chart-pair">
+          <div class="chart-block">
+            <div class="chart-head">
+              <h3>Rede real (Loopback, Tailscale, WAN)</h3>
+              <div class="controls">
+                <select id="c6-scenario" class="mini-select">
+                  <option value="crud_read" selected>CRUD Read</option>
+                  <option value="tx_orders">TX Orders</option>
+                  <option value="join_report">Join 4x</option>
+                  <option value="fts_search">FTS Search</option>
+                  <option value="io_in_tx">I/O in TX</option>
+                  <option value="image_upload">Upload 256KB</option>
+                  <option value="csv_export">CSV 50k</option>
+                </select>
+                <label class="ctrl-check"><input type="checkbox" id="c6-axis2" checked /><span>CPU cores</span></label>
+              </div>
+            </div>
+            <div class="chart-frame" id="chart-network"></div>
+            <p class="chart-caption" id="c6-analysis"></p>
+          </div>
+
+          <div class="chart-block">
+            <div class="chart-head">
+              <h3>PostgreSQL: Plain vs TLS</h3>
+              <label class="ctrl-check"><input type="checkbox" id="c7-axis2" checked /><span>Delta CPU %</span></label>
+            </div>
+            <div class="chart-frame" id="chart-tls"></div>
+            <p class="chart-caption" id="c7-analysis"></p>
+          </div>
+        </div>
+
+        <!-- Resumo técnico -->
+        <h3 class="mt-32">Resumo técnico por cenário (Loopback 500m)</h3>
+        <div class="table-wrap">
+          <table class="clean-table" id="summary-winners-table">
+            <thead>
+              <tr>
+                <th>Cenário</th>
+                <th>Maior RPS</th>
+                <th>Menor CPU/req</th>
+                <th>Melhor DB externo</th>
+                <th>Maior custo</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- PONTOS FORTES E FRACOS -->
+      <section id="sec-comparativos" class="section">
+        <h2>Pontos fortes e fracos</h2>
+
+        <h3>Bancos de dados</h3>
+        <div class="compare-list" id="db-list"></div>
+
+        <h3 class="mt-32">Stacks e frameworks</h3>
+        <div class="compare-list" id="stack-list"></div>
+
+        <h3 class="mt-32">Quando usar cada um (&le; 1 vCPU)</h3>
+        <div class="table-wrap">
+          <table class="clean-table">
+            <thead>
+              <tr>
+                <th>Caso</th>
+                <th>Escolha</th>
+                <th>Razão</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Single-node, foco em leitura</td>
+                <td>Rust ou Go + SQLite WAL</td>
+                <td>Até 3,5× mais RPS, 25 a 50 MB RAM, sem I/O em transação.</td>
+              </tr>
+              <tr>
+                <td>SaaS multi-réplica / escrita concorrente</td>
+                <td>Go ou Rust + PostgreSQL 17</td>
+                <td>5 a 14 MB RAM, sem warmup, 14,7× acima do SQLite em io_in_tx.</td>
+              </tr>
+              <tr>
+                <td>Time Node / TypeScript</td>
+                <td>Express 5 ou NestJS</td>
+                <td>Express dá 2× mais RPS no simples; NestJS empata quando o DB satura.</td>
+              </tr>
+              <tr>
+                <td>Ecossistema Java / Spring</td>
+                <td>Java 25 + JdbcTemplate</td>
+                <td>Forte depois de quente (#1 join no PG); precisa de burst no boot.</td>
+              </tr>
+              <tr>
+                <td>Documentos independentes</td>
+                <td>MongoDB 8 (com Replica Set)</td>
+                <td>Bom em escrita simples; evite se precisar de joins ou exports grandes.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- RESSALVAS -->
+      <section id="sec-ressalvas" class="section">
+        <h2>Ressalvas e pontos para retestar</h2>
+        <div class="caveat-list" id="caveats-list"></div>
+      </section>
+    </section>
+
+    <!-- ==================== EXPLORADOR ==================== -->
+    <section id="panel-explorador" class="tab-panel" role="tabpanel" aria-labelledby="tab-explorador" hidden>
+      <div class="toolbar">
+        <label class="field">
+          <span>Cenário</span>
+          <select id="exp-scenario"></select>
+        </label>
+        <label class="field">
+          <span>Rede</span>
+          <select id="exp-net">
+            <option value="loopback" selected>Loopback</option>
+            <option value="tailscale">Tailscale (~23 ms)</option>
+            <option value="wan-cf">WAN + Cloudflare</option>
+            <option value="loopback-tls">Loopback TLS</option>
+            <option value="all">Todas</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>CPU</span>
+          <select id="exp-cpu">
+            <option value="all" selected>500m e 1000m</option>
+            <option value="500m">500m</option>
+            <option value="1000m">1000m</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Eixo 1 (Barras)</span>
+          <select id="exp-metric1">
+            <option value="rps" selected>RPS</option>
+            <option value="p50_ms">p50 (ms)</option>
+            <option value="p95_ms">p95 (ms)</option>
+            <option value="p99_ms">p99 (ms)</option>
+            <option value="total_cpu_us_per_req">CPU (µs/req)</option>
+            <option value="api_mem_cur_mb">RAM API atual (MB)</option>
+            <option value="api_mem_peak_mb">RAM API pico (MB)</option>
+            <option value="db_mem_cur_mb">RAM DB atual (MB)</option>
+            <option value="mb_per_sec">MB/s</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Eixo 2 (Linha)</span>
+          <select id="exp-metric2">
+            <option value="">Off</option>
+            <option value="p50_ms" selected>p50 (ms)</option>
+            <option value="p99_ms">p99 (ms)</option>
+            <option value="total_cpu_us_per_req">CPU (µs/req)</option>
+            <option value="api_cores">API cores</option>
+            <option value="db_cores">DB cores</option>
+            <option value="api_mem_cur_mb">RAM API (MB)</option>
+            <option value="db_mem_cur_mb">RAM DB (MB)</option>
+            <option value="api_throttled_pct">Throttling (%)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Ordem</span>
+          <select id="exp-sort">
+            <option value="desc" selected>Maior</option>
+            <option value="asc">Menor</option>
+            <option value="name">Nome</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="toolbar-sub">
+        <div id="exp-db-chips" class="inline-group"></div>
+        <div class="inline-group">
+          <label class="ctrl-check"><input type="checkbox" id="exp-hide-cold" checked /><span>Ocultar Java frio</span></label>
+          <label class="ctrl-check"><input type="checkbox" id="exp-hide-cdn" /><span>Ocultar cache CDN</span></label>
+        </div>
+      </div>
+
+      <div class="chart-block mt-24">
+        <div class="chart-head">
+          <h3 id="exp-bar-title">Comparativo</h3>
+          <div class="legend" id="exp-bar-legend"></div>
+        </div>
+        <div class="chart-frame" id="chart-explorer-bar"></div>
+      </div>
+
+      <div class="chart-block">
+        <div class="chart-head">
+          <h3>Dispersão (X × Y)</h3>
+          <div class="controls">
+            <label class="ctrl-select">
+              <span>X</span>
+              <select id="exp-scatter-x">
+                <option value="total_cpu_us_per_req" selected>CPU (µs/req)</option>
+                <option value="api_mem_cur_mb">RAM API (MB)</option>
+                <option value="p50_ms">p50 (ms)</option>
+                <option value="api_cores">API cores</option>
+                <option value="vm_cpu_pct">VM CPU %</option>
+              </select>
+            </label>
+            <label class="ctrl-select">
+              <span>Y</span>
+              <select id="exp-scatter-y">
+                <option value="rps" selected>RPS</option>
+                <option value="p99_ms">p99 (ms)</option>
+                <option value="p50_ms">p50 (ms)</option>
+                <option value="mb_per_sec">MB/s</option>
+              </select>
+            </label>
+            <label class="ctrl-check"><input type="checkbox" id="exp-scatter-log" /><span>Log X</span></label>
+          </div>
+        </div>
+        <div class="chart-frame" id="chart-explorer-scatter"></div>
+      </div>
+    </section>
+
+    <!-- ==================== DADOS ==================== -->
+    <section id="panel-dados" class="tab-panel" role="tabpanel" aria-labelledby="tab-dados" hidden>
+      <div class="toolbar">
+        <label class="field field-grow">
+          <span>Busca</span>
+          <input type="search" id="data-search" placeholder="label, stack, banco, cenário..." />
+        </label>
+        <label class="field">
+          <span>Cenário</span>
+          <select id="data-scenario"><option value="">Todos</option></select>
+        </label>
+        <label class="field">
+          <span>Banco</span>
+          <select id="data-db"><option value="">Todos</option></select>
+        </label>
+        <label class="field">
+          <span>Stack</span>
+          <select id="data-stack"><option value="">Todas</option></select>
+        </label>
+        <label class="field">
+          <span>Rede</span>
+          <select id="data-net"><option value="">Todas</option></select>
+        </label>
+        <label class="field">
+          <span>CPU</span>
+          <select id="data-cpu">
+            <option value="">Todas</option>
+            <option value="500m">500m</option>
+            <option value="1000m">1000m</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="toolbar-sub">
+        <div class="inline-group">
+          <span id="data-count-label" class="muted">213 de 213</span>
+          <label class="ctrl-check"><input type="checkbox" id="data-only-flagged" /><span>Só com ressalvas</span></label>
+        </div>
+        <div class="inline-group">
+          <button id="btn-export-csv" class="btn btn-sm" type="button">Exportar CSV</button>
+          <button id="btn-reset-filters" class="btn btn-ghost btn-sm" type="button">Limpar</button>
+        </div>
+      </div>
+
+      <div class="table-wrap data-scroll mt-16">
+        <table class="clean-table data-table" id="all-data-table">
+          <thead>
+            <tr>
+              <th data-sort="label">Configuração</th>
+              <th data-sort="scenario">Cenário</th>
+              <th data-sort="db">Banco</th>
+              <th data-sort="net">Rede</th>
+              <th data-sort="cpu_limit">CPU</th>
+              <th data-sort="rps" class="num">RPS</th>
+              <th data-sort="p50_ms" class="num">p50</th>
+              <th data-sort="p99_ms" class="num">p99</th>
+              <th data-sort="total_cpu_us_per_req" class="num">CPU/req</th>
+              <th data-sort="api_cores" class="num">API</th>
+              <th data-sort="db_cores" class="num">DB</th>
+              <th data-sort="api_mem_cur_mb" class="num">RAM API</th>
+              <th data-sort="db_mem_cur_mb" class="num">RAM DB</th>
+              <th data-sort="vm_cpu_pct" class="num">VM</th>
+              <th>Notas</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
       </div>
     </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="container footer-inner">
-      <span>ManyBench — resultados brutos, scripts e código das 7 stacks disponíveis neste repositório.</span>
-      <span id="footer-meta" class="muted"></span>
-    </div>
-  </footer>
-
-  <!-- Tooltip flutuante global para gráficos SVG -->
   <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
 
   <script src="data.js"></script>
