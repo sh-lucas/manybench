@@ -2,6 +2,7 @@
 
 Multi-language, multi-database HTTP API benchmark suite designed for **resource-constrained Kubernetes deployments** (`0.5 vCPU` API + `0.5 vCPU` DB on a `2 vCPU` ARM64 node), with exact **cgroup v2 CPU/RAM telemetry** (`cpu_usec_per_req`, CFS throttling, host `/proc/stat` verification) across **8 real-world workloads**.
 
+🌐 **Interactive report & charts**: [sh-lucas.github.io/manybench](https://sh-lucas.github.io/manybench/)  
 👉 **Read the complete analysis and findings in [`REPORT.md`](REPORT.md)**  
 📊 **Full raw data & tables**: [`results/TABLES.md`](results/TABLES.md) · [`results/summary.csv`](results/summary.csv) · [`results/raw/`](results/raw/)
 
