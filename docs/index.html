@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ManyBench: Benchmark em 0.5 vCPU ARM64</title>
-  <meta name="description" content="Benchmark com 28 configurações e 213 execuções comparando Rust, Go, Node.js e Java em SQLite, PostgreSQL 17, MySQL 8.4 e MongoDB 8 sob 0.5 vCPU." />
+  <title>ManyBench: Benchmark em 1.0 vCPU ARM64</title>
+  <meta name="description" content="Benchmark com 29 configurações e 200 execuções comparando Rust, Go, Node.js e Java em SQLite (WAL + mmap 1GB + batch TX), PostgreSQL 17, MySQL 8.4 (durável e async) e MongoDB 8 (Replica Set ACID) sob 1.0 vCPU compartilhado." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -15,7 +15,7 @@
     <div class="container header-top">
       <div class="brand">
         <h1>ManyBench</h1>
-        <span class="meta-line">28 configs · 213 execuções · ARM64 K3s · 0.5 vCPU</span>
+        <span class="meta-line">29 configs · 200 execuções · ARM64 K3s · 1.0 vCPU compartilhado</span>
       </div>
       <div class="header-actions">
         <button id="btn-download-presentation" class="btn btn-primary" type="button">Imprimir / Salvar PDF</button>
@@ -28,7 +28,7 @@
         <div class="tabs" role="tablist">
           <button class="tab-btn active" role="tab" aria-selected="true" data-tab="apresentacao" id="tab-apresentacao">Apresentação</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-tab="explorador" id="tab-explorador">Explorador</button>
-          <button class="tab-btn" role="tab" aria-selected="false" data-tab="dados" id="tab-dados">Dados <span class="tab-count" id="tab-data-count">213</span></button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="dados" id="tab-dados">Dados <span class="tab-count" id="tab-data-count">200</span></button>
           <div class="tab-indicator" aria-hidden="true"></div>
         </div>
       </div>
@@ -107,7 +107,7 @@
         <!-- 1. Ranking geral -->
         <div class="chart-block">
           <div class="chart-head">
-            <h3>Ranking em loopback (0.5 vCPU)</h3>
+            <h3>Ranking em loopback (1.0 vCPU compartilhado)</h3>
             <div class="controls">
               <label class="ctrl-select">
                 <span>2º eixo</span>
@@ -116,10 +116,11 @@
                   <option value="p50_ms">p50 (ms)</option>
                   <option value="p99_ms">p99 (ms)</option>
                   <option value="total_cpu_us_per_req" selected>CPU (µs/req)</option>
-                  <option value="api_mem_cur_mb">RAM API (MB)</option>
+                  <option value="api_mem_anon_mb">RAM API anon (MB)</option>
                 </select>
               </label>
-              <label class="ctrl-check"><input type="checkbox" id="c1-include-1000m" /><span>SQLite 1000m</span></label>
+              <label class="ctrl-check"><input type="checkbox" id="c1-include-async" checked /><span>Async / Batch</span></label>
+              <label class="ctrl-check"><input type="checkbox" id="c1-include-500m" /><span>SQLite 500m</span></label>
               <label class="ctrl-check"><input type="checkbox" id="c1-include-cold" /><span>Java frio</span></label>
             </div>
           </div>
@@ -131,7 +132,7 @@
         <!-- 2. SQLite vs Postgres -->
         <div class="chart-block">
           <div class="chart-head">
-            <h3>SQLite (500m e 1000m) vs PostgreSQL 17 (500m + 500m)</h3>
+            <h3>SQLite (500m, 1000m, Batch TX) vs PostgreSQL 17 (1000m durável e async)</h3>
             <div class="controls">
               <label class="ctrl-select">
                 <span>2º eixo</span>
@@ -151,11 +152,11 @@
         <!-- 3. 4 Bancos -->
         <div class="chart-block">
           <div class="chart-head">
-            <h3>Bancos frente a frente</h3>
+            <h3>Bancos frente a frente (1.0 vCPU compartilhado + durável vs async)</h3>
             <div class="controls">
               <div class="seg" id="c3-mode">
                 <button type="button" class="seg-btn active" data-mode="compiled">Rust &amp; Go</button>
-                <button type="button" class="seg-btn" data-mode="express4">Node (incl. Mongo)</button>
+                <button type="button" class="seg-btn" data-mode="express4">Express (4 DBs)</button>
               </div>
               <label class="ctrl-select">
                 <span>2º eixo</span>
@@ -177,7 +178,7 @@
         <div class="two-col chart-pair">
           <div class="chart-block">
             <div class="chart-head">
-              <h3>Custo de framework</h3>
+              <h3>Custo de framework (1000m)</h3>
               <div class="seg" id="c4-pair">
                 <button type="button" class="seg-btn active" data-pair="node-sqlite">Node SQLite</button>
                 <button type="button" class="seg-btn" data-pair="node-pg">Node PG</button>
@@ -190,10 +191,10 @@
 
           <div class="chart-block">
             <div class="chart-head">
-              <h3>Java 25: JVM fria vs aquecida</h3>
+              <h3>Java 25 (frio vs aquecido) &amp; Escala SQLite</h3>
               <div class="seg" id="c5-db">
-                <button type="button" class="seg-btn active" data-db="postgres">Postgres</button>
-                <button type="button" class="seg-btn" data-db="mysql">MySQL</button>
+                <button type="button" class="seg-btn active" data-db="postgres">Java PG</button>
+                <button type="button" class="seg-btn" data-db="sqlite-scale">SQLite 500m→1k</button>
               </div>
             </div>
             <div class="chart-frame" id="chart-java-warm"></div>
@@ -205,18 +206,17 @@
         <div class="two-col chart-pair">
           <div class="chart-block">
             <div class="chart-head">
-              <h3>Rede real (Loopback, Tailscale, WAN)</h3>
+              <h3>Loopback vs WAN Cloudflare (GitHub Actions)</h3>
               <div class="controls">
                 <select id="c6-scenario" class="mini-select">
                   <option value="crud_read" selected>CRUD Read</option>
-                  <option value="tx_orders">TX Orders</option>
                   <option value="join_report">Join 4x</option>
-                  <option value="fts_search">FTS Search</option>
+                  <option value="csv_export">CSV 50k (BYPASS)</option>
+                  <option value="tx_orders">TX Orders</option>
                   <option value="io_in_tx">I/O in TX</option>
                   <option value="image_upload">Upload 256KB</option>
-                  <option value="csv_export">CSV 50k</option>
                 </select>
-                <label class="ctrl-check"><input type="checkbox" id="c6-axis2" checked /><span>CPU cores</span></label>
+                <label class="ctrl-check"><input type="checkbox" id="c6-axis2" checked /><span>API cores</span></label>
               </div>
             </div>
             <div class="chart-frame" id="chart-network"></div>
@@ -225,7 +225,7 @@
 
           <div class="chart-block">
             <div class="chart-head">
-              <h3>PostgreSQL: Plain vs TLS</h3>
+              <h3>PostgreSQL 1000m: Plain vs TLS</h3>
               <label class="ctrl-check"><input type="checkbox" id="c7-axis2" checked /><span>Delta CPU %</span></label>
             </div>
             <div class="chart-frame" id="chart-tls"></div>
@@ -234,7 +234,7 @@
         </div>
 
         <!-- Resumo técnico -->
-        <h3 class="mt-32">Resumo técnico por cenário (Loopback 500m)</h3>
+        <h3 class="mt-32">Resumo técnico por cenário (Loopback 1000m)</h3>
         <div class="table-wrap">
           <table class="clean-table" id="summary-winners-table">
             <thead>
@@ -274,28 +274,28 @@
             <tbody>
               <tr>
                 <td>Single-node, foco em leitura</td>
-                <td>Rust ou Go + SQLite WAL</td>
-                <td>Até 3,5× mais RPS, 25 a 50 MB RAM, sem I/O em transação.</td>
+                <td>Rust ou Go + SQLite WAL (+ mmap 1GB)</td>
+                <td>Até 2,5× mais RPS em leitura e 3,3× em join; 4,6–10 MB RAM anon; Batch TX chega a 1.728 RPS em TX.</td>
               </tr>
               <tr>
                 <td>SaaS multi-réplica / escrita concorrente</td>
-                <td>Go ou Rust + PostgreSQL 17</td>
-                <td>5 a 14 MB RAM, sem warmup, 14,7× acima do SQLite em io_in_tx.</td>
+                <td>Rust ou Go + PostgreSQL 17</td>
+                <td>3–8 MB RAM anon, 4,7 RPS CSV 50k, 16–22× acima do SQLite em io_in_tx; modo async bate 2.482 RPS em escrita.</td>
               </tr>
               <tr>
                 <td>Time Node / TypeScript</td>
                 <td>Express 5 ou NestJS</td>
-                <td>Express dá 2× mais RPS no simples; NestJS empata quando o DB satura.</td>
+                <td>Express lidera FTS/join no SQLite (893–904 RPS); NestJS custa 35–57% no CRUD simples mas empata no banco.</td>
               </tr>
               <tr>
                 <td>Ecossistema Java / Spring</td>
                 <td>Java 25 + JdbcTemplate</td>
-                <td>Forte depois de quente (#1 join no PG); precisa de burst no boot.</td>
+                <td>Em 1000m warm, bate Go/Node no join PG (255 RPS) e CSV (3,1 RPS), mas usa 470+ MB RAM e sofre em cold start.</td>
               </tr>
               <tr>
                 <td>Documentos independentes</td>
-                <td>MongoDB 8 (com Replica Set)</td>
-                <td>Bom em escrita simples; evite se precisar de joins ou exports grandes.</td>
+                <td>MongoDB 8 (Replica Set ACID)</td>
+                <td>Com ACID real, ficou atrás do Postgres em tudo (252 vs 621 RPS em TX; 35 RPS em join; timeout no CSV).</td>
               </tr>
             </tbody>
           </table>
@@ -320,8 +320,7 @@
           <span>Rede</span>
           <select id="exp-net">
             <option value="loopback" selected>Loopback</option>
-            <option value="tailscale">Tailscale (~23 ms)</option>
-            <option value="wan-cf">WAN + Cloudflare</option>
+            <option value="wan-cf">WAN + Cloudflare (GitHub CI)</option>
             <option value="loopback-tls">Loopback TLS</option>
             <option value="all">Todas</option>
           </select>
@@ -329,9 +328,9 @@
         <label class="field">
           <span>CPU</span>
           <select id="exp-cpu">
-            <option value="all" selected>500m e 1000m</option>
-            <option value="500m">500m</option>
-            <option value="1000m">1000m</option>
+            <option value="1000m" selected>1000m (compartilhado)</option>
+            <option value="all">500m e 1000m</option>
+            <option value="500m">500m (SQLite)</option>
           </select>
         </label>
         <label class="field">
@@ -342,9 +341,9 @@
             <option value="p95_ms">p95 (ms)</option>
             <option value="p99_ms">p99 (ms)</option>
             <option value="total_cpu_us_per_req">CPU (µs/req)</option>
-            <option value="api_mem_cur_mb">RAM API atual (MB)</option>
-            <option value="api_mem_peak_mb">RAM API pico (MB)</option>
-            <option value="db_mem_cur_mb">RAM DB atual (MB)</option>
+            <option value="api_mem_anon_mb">RAM API anon (MB)</option>
+            <option value="api_mem_cur_mb">RAM API total (MB)</option>
+            <option value="db_mem_cur_mb">RAM DB (MB)</option>
             <option value="mb_per_sec">MB/s</option>
           </select>
         </label>
@@ -357,9 +356,9 @@
             <option value="total_cpu_us_per_req">CPU (µs/req)</option>
             <option value="api_cores">API cores</option>
             <option value="db_cores">DB cores</option>
-            <option value="api_mem_cur_mb">RAM API (MB)</option>
+            <option value="api_mem_anon_mb">RAM API anon (MB)</option>
             <option value="db_mem_cur_mb">RAM DB (MB)</option>
-            <option value="api_throttled_pct">Throttling (%)</option>
+            <option value="pod_throttled_pct">Throttling Pod (%)</option>
           </select>
         </label>
         <label class="field">
@@ -376,7 +375,7 @@
         <div id="exp-db-chips" class="inline-group"></div>
         <div class="inline-group">
           <label class="ctrl-check"><input type="checkbox" id="exp-hide-cold" checked /><span>Ocultar Java frio</span></label>
-          <label class="ctrl-check"><input type="checkbox" id="exp-hide-cdn" /><span>Ocultar cache CDN</span></label>
+          <label class="ctrl-check"><input type="checkbox" id="exp-hide-async" /><span>Ocultar Async / Batch</span></label>
         </div>
       </div>
 
@@ -396,7 +395,7 @@
               <span>X</span>
               <select id="exp-scatter-x">
                 <option value="total_cpu_us_per_req" selected>CPU (µs/req)</option>
-                <option value="api_mem_cur_mb">RAM API (MB)</option>
+                <option value="api_mem_anon_mb">RAM API anon (MB)</option>
                 <option value="p50_ms">p50 (ms)</option>
                 <option value="api_cores">API cores</option>
                 <option value="vm_cpu_pct">VM CPU %</option>
@@ -453,7 +452,7 @@
 
       <div class="toolbar-sub">
         <div class="inline-group">
-          <span id="data-count-label" class="muted">213 de 213</span>
+          <span id="data-count-label" class="muted">200 de 200</span>
           <label class="ctrl-check"><input type="checkbox" id="data-only-flagged" /><span>Só com ressalvas</span></label>
         </div>
         <div class="inline-group">

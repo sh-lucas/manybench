@@ -22,23 +22,22 @@
     total_cpu_us_per_req: { label: "CPU (µs/req)", fmt: (v) => fmtCpuUs(v) },
     api_cores: { label: "API cores", fmt: (v) => fmtNum(v, 3) },
     db_cores: { label: "DB cores", fmt: (v) => fmtNum(v, 3) },
-    api_mem_cur_mb: { label: "RAM API (MB)", fmt: (v) => fmtNum(v, 1) + " MB" },
+    api_mem_anon_mb: { label: "RAM API anon (MB)", fmt: (v) => fmtNum(v, 1) + " MB" },
+    api_mem_cur_mb: { label: "RAM API total (MB)", fmt: (v) => fmtNum(v, 1) + " MB" },
     api_mem_peak_mb: { label: "RAM API pico", fmt: (v) => fmtNum(v, 1) + " MB" },
     db_mem_cur_mb: { label: "RAM DB (MB)", fmt: (v) => fmtNum(v, 0) + " MB" },
     mb_per_sec: { label: "MB/s", fmt: (v) => fmtNum(v, 2) + " MB/s" },
-    api_throttled_pct: { label: "Throttling (%)", fmt: (v) => fmtNum(v, 1) + "%" },
+    pod_throttled_pct: { label: "Throttling Pod (%)", fmt: (v) => fmtNum(v, 1) + "%" },
+    api_throttled_pct: { label: "Throttling API (%)", fmt: (v) => fmtNum(v, 1) + "%" },
     vm_cpu_pct: { label: "VM CPU (%)", fmt: (v) => fmtNum(v, 1) + "%" },
   };
 
   const FLAG_LABELS = {
-    timeout_zero_reqs: { text: "timeout", danger: true, desc: "0 requisições concluídas em 20s." },
-    cdn_cached: { text: "cache CDN", danger: false, desc: "Cloudflare cacheou .csv na borda." },
+    timeout_zero_reqs: { text: "timeout", danger: true, desc: "0 requisições concluídas em 20s (4 erros)." },
     jvm_cold: { text: "JVM fria", danger: false, desc: "Medido antes do C2 JIT aquecer." },
-    no_acid_tx: { text: "sem ACID", danger: true, desc: "Mongo standalone sem Replica Set." },
-    window_diluted: { text: "janela +25%", danger: false, desc: "window_sec inflado por SSH." },
-    page_cache_mem_peak: { text: "peak=cache", danger: false, desc: "memory.peak retém page cache de upload." },
-    fts_state_drift: { text: "drift FTS", danger: false, desc: "crud_write anterior alterou a tabela products." },
-    fts_anomaly: { text: "retestar FTS", danger: false, desc: "Queda de 34,7% vs go-stdlib com SQL idêntico." },
+    async_commit: { text: "async", danger: false, desc: "Group commit relaxado (PG synchronous_commit=off / MySQL flush=2 + sync_binlog=0)." },
+    sqlite_batch_tx: { text: "batch TX", danger: false, desc: "Escritas agrupadas em BEGIN IMMEDIATE com SAVEPOINT por request." },
+    tls_enabled: { text: "TLS", danger: false, desc: "PostgreSQL com sslmode=require (AES-GCM)." },
   };
 
   function fmtNum(v, dec = 1) {
@@ -72,12 +71,15 @@
 
   function shortConfigName(r) {
     const st = STACK_MAP[r.stack]?.short || r.stack;
-    const db = DB_MAP[r.db]?.name.replace(" (WAL)", "") || r.db;
+    const db = (DB_MAP[r.db]?.name || r.db)
+      .replace(" (WAL + mmap 1GB)", "")
+      .replace(" (RS ACID)", "");
     const tags = [];
-    if (r.cpu_limit === "1000m") tags.push("1000m");
-    if (r.net === "loopback-tls") tags.push("TLS");
-    if (r.net === "tailscale") tags.push("Tailscale");
-    if (r.net === "wan-cf") tags.push("WAN-CF");
+    if (r.db_mode === "async") tags.push("async");
+    if (r.db_mode === "batch") tags.push("batch");
+    if (r.db_mode === "tls" || r.net === "loopback-tls") tags.push("TLS");
+    if (r.cpu_limit === "500m") tags.push("500m");
+    if (r.net === "wan-cf") tags.push("WAN-CI");
     if (r.stack === "java-spring") tags.push(r.warm ? "warm" : "frio");
     return `${st} · ${db}${tags.length ? " (" + tags.join(", ") + ")" : ""}`;
   }
@@ -136,7 +138,7 @@
       ["p50 / p99", r.total_reqs === 0 ? "timeout" : `${fmtNum(r.p50_ms, 1)} / ${fmtNum(r.p99_ms, 1)} ms`],
       ["CPU/req", r.total_cpu_us_per_req == null ? "N/A" : fmtCpuUs(r.total_cpu_us_per_req)],
       ["Cores API / DB", `${fmtNum(r.api_cores, 3)} / ${fmtNum(r.db_cores, 3)}`],
-      ["RAM API", `${fmtNum(r.api_mem_cur_mb, 1)} MB`],
+      ["RAM API (anon)", `${fmtNum(r.api_mem_anon_mb, 1)} MB`],
       ...(r.db_mem_cur_mb > 0 ? [["RAM DB", `${fmtNum(r.db_mem_cur_mb, 0)} MB`]] : []),
       ...extra,
     ];
@@ -373,22 +375,22 @@
   // ---------- Static Presentation Content ----------
   function renderStaticSections() {
     const stats = [
-      ["Pico de leitura", "11.053 RPS", "Rust + SQLite (1000m) · 64 µs/req"],
-      ["Menor RAM da API", "4,2 MB", "Rust + Postgres (Java warm: 397 MB)"],
-      ["Postgres vs SQLite (I/O em TX)", "14,7×", "541 vs 36,8 RPS sob HTTP 25 ms"],
-      ["Postgres 17 vs MySQL 8.4", "8 / 8", "Postgres venceu todos com metade da RAM"],
+      ["Pico de leitura (1.0 vCPU)", "10.997 RPS", "Rust + SQLite (mmap 1GB) · 64 µs/req"],
+      ["Escrita async (PG vs SQLite)", "2.482 RPS", "Rust + PG async vs 2.021 SQLite Batch TX"],
+      ["PG vs SQLite (I/O em TX)", "22,5×", "800 PG async / 574 durável vs 35,6 SQLite"],
+      ["Menor RAM API (anon RSS)", "3,0 MB", "Rust + Postgres (Go: 8 MB, Java: 470 MB)"],
     ];
     document.getElementById("stat-strip").innerHTML = stats
       .map(([l, v, s]) => `<div class="stat-cell"><div class="stat-label">${escHtml(l)}</div><div class="stat-val">${escHtml(v)}</div><div class="stat-sub">${escHtml(s)}</div></div>`)
       .join("");
 
     const takeaways = [
-      `<strong>SQLite embarcado ganha em leitura e join, mas trava em I/O na transação.</strong> Em 1.0 vCPU total, Rust + SQLite faz 3,5× mais RPS que Postgres em leitura simples (11.053 vs 3.173) e Express + SQLite faz 7,1× mais em join de 4 tabelas (894 vs 126). Mas qualquer chamada HTTP de 25 ms dentro da transação derruba todas as linguagens para 36,8 RPS.`,
-      `<strong>No SQLite pesado, o driver pesa mais que a linguagem.</strong> Em <code>join_report</code> e <code>fts_search</code>, <code>better-sqlite3</code> (Node, C nativo) superou Rust (<code>sqlx-sqlite</code>, canal async) e Go (<code>modernc.org/sqlite</code>, Go puro): 894 vs 500 vs 402 RPS em 1000m.`,
-      `<strong>PostgreSQL 17 bateu MySQL 8.4 em todos os cenários sob 0.5 vCPU.</strong> Fez até 5,2× mais em escrita com busca textual (1.164 vs 207 RPS) e 2,6× mais em FTS, usando 202 a 451 MB de RAM contra 581 a 849 MB do MySQL.`,
-      `<strong>MongoDB 8 foi bem em escrita simples (590 RPS), mas falhou em consultas relacionais.</strong> Caiu para 16,1 RPS no join com <code>$lookup</code> e deu timeout no CSV de 50k linhas. Em <code>tx_orders</code> e <code>io_in_tx</code>, rodou standalone sem ACID multi-documento.`,
-      `<strong>Go stdlib e Gin empatam; NestJS e Java cobram preço claro em 500m.</strong> NestJS custou ~50% de RPS e 2× mais RAM no CRUD simples, mas empatou quando o banco virou gargalo. Java 25 levou 20 a 40s para aquecer (queda de 3× a 5,4× frio), mas depois de quente liderou o join no Postgres (139,4 RPS).`,
-      `<strong>Rede real nivela RPS, mas preserva a economia de CPU.</strong> No Tailscale (~23 ms), Rust (1.343), Go (1.328) e Express (1.191) ficam próximos em leitura, só que Rust consome 40% menos CPU (0,253 vs 0,421 cores). TLS interno no Postgres custou 13% a 20% em rotas curtas.`,
+      `<strong>Pod compartilhado de 1.0 vCPU + banco limpo eliminou vieses de cota e deriva.</strong> Com API + DB dividindo o mesmo 1.0 vCPU via <code>PodLevelResources</code> e reseed automático por stack, <code>go-stdlib</code> e <code>go-gin</code> empataram em <code>0,05%</code> no FTS (392,3 vs 392,1 RPS) e todas as stacks em Postgres convergiram para o teto real do índice GIN (286–340 RPS).`,
+      `<strong>Leitura e join: SQLite embarcado (<code>mmap=1GB</code>) ainda domina; escrita concorrente: Postgres 17 vira o jogo.</strong> Em 1.0 vCPU igual, Rust + SQLite faz 2,5× mais em leitura (10.997 vs 4.402 RPS) e Express + SQLite faz 3,3× mais em join 4x (893 vs 272 RPS). Já em escrita e transações curtas, Postgres durável (1.489 / 1.082 RPS) supera SQLite padrão (1.168 / 824 RPS) e em modo <code>async</code> (<code>synchronous_commit=off</code>) chega a <strong>2.482 RPS</strong> em <code>crud_write</code> e <strong>800 RPS</strong> em <code>io_in_tx</code> (22,5× SQLite).`,
+      `<strong>SQLite Batch TX (<code>SAVEPOINT</code> por request) dobra transações sem hacks.</strong> Agrupando escritas concorrentes numa janela de 1 ms em um único <code>BEGIN IMMEDIATE</code> com rollback individual por <code>SAVEPOINT</code>, Rust saltou de 802 para <strong>1.728 RPS</strong> em <code>tx_orders</code> (+115%) e de 1.101 para <strong>2.021 RPS</strong> em <code>crud_write</code> (+84%).`,
+      `<strong>MySQL 8.4: o penhasco de escrita era o duplo <code>fsync</code> padrão.</strong> Em modo durável (redo + binlog), <code>crud_write</code> ficou em 213–277 RPS. Com <code>flush=2</code> + <code>sync_binlog=0</code> (<code>mysql-async</code>), saltou <strong>5,74×</strong> em Rust (243 → 1.392 RPS) e <strong>4,85×</strong> em Go (257 → 1.245 RPS), embora ainda abaixo do Postgres <code>async</code> (2.482 RPS) e usando 2–3× mais RAM (~600 MB).`,
+      `<strong>MongoDB 8 com Replica Set (<code>rs0</code>) e transações ACID reais caiu para o último lugar.</strong> Trocando updates avulsos por <code>session.withTransaction()</code>, <code>tx_orders</code> foi para 252 RPS (2,5× abaixo do Express+PG) e <code>io_in_tx</code> para 183 RPS (2,2× abaixo do PG). O join de 4 coleções ficou em 35,2 RPS e o CSV 50k deu timeout em 20s (4 erros).`,
+      `<strong>WAN via Cloudflare (GitHub Actions) com <code>Cache-Control: private, no-store</code> provou <code>cf-cache-status: BYPASS</code>.</strong> Com ~200 ms de RTT, leitura simples nivela em ~140 RPS, mas CSV (2,2 vs 0,9 RPS) e <code>io_in_tx</code> (107,8 vs 33,8 RPS) continuam mostrando a vantagem do Postgres sobre SQLite.`,
     ];
     document.getElementById("headline-findings").innerHTML = takeaways.map((t) => `<li>${t}</li>`).join("");
 
@@ -398,11 +400,11 @@
       ["Host", `${h.arch}, ${h.cpu}, ${h.ram}`],
       ["Sistema", h.os],
       ["Disco", h.disk],
-      ["API padrão", lim.api_default],
-      ["SQLite escala", lim.api_sqlite_scale],
-      ["DB externo", lim.db_external],
-      ["Pool", lim.db_pool],
-      ["Dataset", "65.050 linhas (50 cat., 5k users, 10k prod., 50k orders)"],
+      ["Orçamento CPU", lim.pod_shared],
+      ["Variantes SQLite", lim.sqlite_scale],
+      ["Durabilidade", lim.db_modes],
+      ["Pool & Pragma", lim.db_pool],
+      ["Ordem & Reseed", "Reseed automático por stack; read-only primeiro, escritas depois, upload por último"],
     ];
     document.getElementById("env-specs").innerHTML = envRows
       .map(([k, v]) => `<div class="kv-row"><dt>${escHtml(k)}</dt><dd>${escHtml(v)}</dd></div>`)
@@ -429,25 +431,25 @@
         if (!m.length) return `<td class="cell-dim">-</td>`;
         const tags = new Set();
         m.forEach((r) => {
-          if (r.net === "loopback" && r.cpu_limit === "500m") tags.add(r.warm ? "warm" : "500m");
-          if (r.net === "loopback" && r.cpu_limit === "1000m") tags.add("1000m");
-          if (r.net === "loopback-tls") tags.add("TLS");
-          if (r.net === "tailscale") tags.add("TS");
-          if (r.net === "wan-cf") tags.add("WAN");
+          if (r.net === "loopback" && r.db_mode === "durable") tags.add(r.warm ? "1k warm" : r.cpu_limit === "500m" ? "500m" : "1000m");
+          if (r.db_mode === "batch") tags.add("batch");
+          if (r.db_mode === "async") tags.add("async");
+          if (r.db_mode === "tls" || r.net === "loopback-tls") tags.add("TLS");
+          if (r.net === "wan-cf") tags.add("WAN-CI");
         });
         return `<td class="mono">${escHtml([...tags].join(", "))}</td>`;
       }).join("");
       return `<tr><td><strong>${escHtml(st.short)}</strong></td>${cells}</tr>`;
     }).join("");
 
-    // Winners table (compact, no wrapping!)
-    const lb500 = RUNS.filter(
-      (r) => r.net === "loopback" && r.cpu_limit === "500m" &&
+    // Winners table (Loopback 1000m)
+    const lb1000 = RUNS.filter(
+      (r) => r.net === "loopback" && r.cpu_limit === "1000m" &&
         !(r.stack === "java-spring" && !r.warm && RUNS.some((w) => w.stack === "java-spring" && w.db === r.db && w.warm && w.scenario === r.scenario))
     );
-    const shortTag = (r) => `${STACK_MAP[r.stack]?.short || r.stack} (${r.db})`;
+    const shortTag = (r) => `${STACK_MAP[r.stack]?.short || r.stack} (${r.db}${r.db_mode !== "durable" ? "-" + r.db_mode : ""})`;
     document.querySelector("#summary-winners-table tbody").innerHTML = SCENARIOS.map((sc) => {
-      const list = lb500.filter((r) => r.scenario === sc.id);
+      const list = lb1000.filter((r) => r.scenario === sc.id);
       const valid = list.filter((r) => r.total_reqs > 0);
       const topRps = [...valid].sort((a, b) => b.rps - a.rps)[0];
       const topEff = [...valid].sort((a, b) => a.total_cpu_us_per_req - b.total_cpu_us_per_req)[0];
@@ -463,7 +465,7 @@
       </tr>`;
     }).join("");
 
-    // Flat DB & Stack pros/cons rows (no cards!)
+    // Flat DB & Stack pros/cons rows
     document.getElementById("db-list").innerHTML = DBS.map(
       (d) => `<div class="compare-row">
         <div>
@@ -476,8 +478,8 @@
     ).join("");
 
     document.getElementById("stack-list").innerHTML = STACKS.map((s) => {
-      const sample = RUNS.find((r) => r.stack === s.id && r.net === "loopback" && r.cpu_limit === "500m" && r.scenario === "crud_read" && (s.id !== "java-spring" || r.warm));
-      const ram = sample ? `RAM ${fmtNum(sample.api_mem_cur_mb, 1)} MB (${sample.db})` : "";
+      const sample = RUNS.find((r) => r.stack === s.id && r.net === "loopback" && r.cpu_limit === "1000m" && r.db_mode === "durable" && r.scenario === "crud_read" && (s.id !== "java-spring" || r.warm));
+      const ram = sample ? `RAM anon ${fmtNum(sample.api_mem_anon_mb, 1)} MB (${sample.db})` : "";
       return `<div class="compare-row">
         <div>
           <div class="compare-name"><span class="dot" style="background:${s.color}"></span>${escHtml(s.name)}</div>
@@ -488,7 +490,7 @@
       </div>`;
     }).join("");
 
-    // Flat caveat rows (no cards!)
+    // Flat caveat rows
     document.getElementById("caveats-list").innerHTML = DATA.caveats
       .map(
         (c) => `<div class="caveat-row">
@@ -496,7 +498,7 @@
           <div class="caveat-body">
             <span class="caveat-title">${escHtml(c.title)}</span>
             <span class="caveat-scope">${escHtml(c.affected)}</span>
-            <p class="caveat-text">${escHtml(c.detail)} <span class="caveat-fix">Ajuste: ${escHtml(c.fix)}</span></p>
+            <p class="caveat-text">${escHtml(c.detail)} <span class="caveat-fix">Nota: ${escHtml(c.fix)}</span></p>
           </div>
         </div>`
       )
@@ -506,7 +508,7 @@
   // ---------- Presentation Interactive Charts ----------
   const st = {
     c1Scenario: "crud_read",
-    c2Scenario: "crud_read",
+    c2Scenario: "crud_write",
     c3Mode: "compiled",
     c3Scenario: "crud_write",
     c4Pair: "node-sqlite",
@@ -526,24 +528,26 @@
   }
 
   const C1_NOTES = {
-    crud_read: "Rust + SQLite lidera em 500m (7.092 RPS, 70 µs/req) e chega a 11.053 RPS em 1000m. Entre bancos externos, Go + Postgres (3.703 RPS) passa Rust + Postgres (3.173 RPS).",
-    crud_write: "Rust + Postgres (1.164 RPS) e Go + Postgres (1.097 RPS) ficam pouco acima do limite WAL do SQLite (~1.051 RPS). MySQL 8.4 cai para 192 a 223 RPS com flush por commit e índice FULLTEXT.",
-    fts_search: "Express + SQLite (better-sqlite3 em C nativo) vence em 500m (376 RPS) e 1000m (834 RPS). <span class='warn-line'>Ressalva: os 304,6 RPS do Go + Postgres têm deriva de estado pós crud_write (em pod limpo no Tailscale fez 117 RPS).</span>",
-    tx_orders: "Em transações curtas (~1 ms), SQLite WAL (794 a 840 RPS) supera Postgres 500m (410 a 701 RPS) por evitar 5 idas e vindas TCP. <span class='warn-line'>Ressalva: MongoDB (457 RPS) rodou standalone, sem transação ACID multi-documento.</span>",
-    join_report: "Postgres 500m satura entre 105 e 139 RPS (Java warm em 1º via JdbcTemplate). Express + SQLite faz 470 RPS em 500m e 894 em 1000m. MongoDB ($lookup) cai para 16,1 RPS.",
-    csv_export: "Rust + Postgres (3,4 RPS) lidera porque o banco executa o join enquanto a API faz streaming. No SQLite, sqlx-sqlite cai para 0,4 RPS. <span class='warn-line'>MongoDB deu timeout (>20s, 0 concluídas).</span>",
-    image_upload: "Go + Postgres (301 RPS) e Go + SQLite (255 RPS) lideram com SHA-256 acelerado em ARM64. Picos de p99 vêm de flushes do Btrfs.",
-    io_in_tx: "Com HTTP de 25 ms dentro da transação, todas as stacks em SQLite travam em 36,8 RPS mesmo em 1000m. Postgres chega a 541 RPS (14,7×) via MVCC. <span class='warn-line'>Ressalva: MongoDB (295 RPS) não mantém transação aberta durante o HTTP.</span>",
+    crud_read: "Em 1.0 vCPU igual, Rust + SQLite (mmap 1GB) lidera com 10.997 RPS (64 µs/req, 4,6 MB anon), seguido por Go + SQLite (7.514). Entre bancos externos, Rust + PG (4.402) e Go + PG (4.287) lideram.",
+    fts_search: "Com banco limpo (read-only first), better-sqlite3 em C nativo domina: NestJS (910 RPS) e Express (904 RPS). Postgres (286–340 RPS) e MySQL (292–319 RPS) empatam de perto sob 1000m compartilhado.",
+    join_report: "Express + SQLite (893 RPS) e NestJS + SQLite (820 RPS) lideram por 3,3× sobre Postgres 1000m (272 RPS em Rust, 255 em Java warm). MySQL fica em 153–165 RPS e MongoDB ($lookup) cai para 35,2 RPS.",
+    csv_export: "Rust + Postgres (4,7 RPS, p50 840 ms) lidera streaming 50k linhas, seguido de Java warm (3,1) e Go (3,0). No SQLite, Express com stmt.iterate() subiu para 2,8 RPS. <span class='warn-line'>MongoDB deu timeout (>20s, 4 erros).</span>",
+    crud_write: "Em modo async (equivalente ao SQLite NORMAL), Postgres dispara para 2.482 RPS (Rust) e 2.443 (Go), superando até SQLite Batch TX (2.021 RPS). MySQL async salta 5,74× (243 → 1.392 RPS) ao remover o duplo fsync.",
+    tx_orders: "SQLite Batch TX (SAVEPOINT) lidera com 1.728 RPS em Rust (2,15× SQLite normal), seguido por PG async (1.326), Go Batch TX (1.321) e PG durável (1.082). MongoDB com ACID real (Replica Set) ficou em 252 RPS.",
+    io_in_tx: "Qualquer SQLite (mesmo 1000m ou Batch TX) trava em ~35–37 RPS sob HTTP 25 ms dentro da transação. Postgres async chega a 800 RPS (22,5×), MySQL async a 709 RPS e PG durável a 574 RPS. MongoDB RS ACID faz 183 RPS.",
+    image_upload: "Go + Postgres (316 RPS) e Rust + PG async (309 RPS) lideram gravação de 256 KB + SHA-256 em ARM64; com async/sem fsync por metadado, p99 cai de ~480 ms para ~30–42 ms.",
   };
 
   function renderChart1() {
     const sc = st.c1Scenario;
     const axis2 = document.getElementById("c1-axis2").value;
-    const inc1000 = document.getElementById("c1-include-1000m").checked;
+    const incAsync = document.getElementById("c1-include-async").checked;
+    const inc500 = document.getElementById("c1-include-500m").checked;
     const incCold = document.getElementById("c1-include-cold").checked;
 
     let rows = RUNS.filter((r) => r.net === "loopback" && r.scenario === sc);
-    if (!inc1000) rows = rows.filter((r) => r.cpu_limit === "500m");
+    if (!inc500) rows = rows.filter((r) => r.cpu_limit === "1000m");
+    if (!incAsync) rows = rows.filter((r) => r.db_mode === "durable");
     if (!incCold) {
       rows = rows.filter((r) => r.stack !== "java-spring" || r.warm || !RUNS.some((w) => w.stack === "java-spring" && w.db === r.db && w.warm && w.scenario === sc));
     }
@@ -558,7 +562,7 @@
         v1Display: r.total_reqs === 0 ? "0 (timeout)" : m1.fmt(r.rps),
         v2: axis2 ? r[axis2] : null,
         color: DB_MAP[r.db]?.color || "#5b9cf6",
-        flagText: r.flags.includes("no_acid_tx") ? "(sem ACID)" : r.flags.includes("fts_state_drift") ? "(drift)" : "",
+        flagText: "",
         ttHtml: runTooltipHtml(r),
       })),
       m1Label: `${SCENARIO_MAP[sc].short} (RPS)`,
@@ -573,40 +577,47 @@
   }
 
   const C2_NOTES = {
-    crud_read: "Em 1000m (mesma CPU total que 500m API + 500m PG), SQLite entrega 3,5× mais RPS no Rust (11.053 vs 3.173) e corta 45% a 74% da CPU/req.",
-    crud_write: "Dobrar SQLite para 1000m não passa de ~1.060 RPS (limite do escritor único WAL). Ainda assim, no Node Express, SQLite supera Postgres (980 vs 574 RPS).",
-    join_report: "SQLite escala quase 2× de 500m para 1000m em todas as linguagens, batendo 894 RPS no Express (7,1× acima do Postgres 500m).",
-    fts_search: "SQLite 1000m sobe 1,5× a 2,2× sobre 500m, chegando a 834 RPS no Express.",
-    tx_orders: "Transações curtas ficam em 818 a 840 RPS no SQLite WAL contra 410 a 701 RPS no Postgres (SQLite sem fsync por commit).",
-    csv_export: "Com 50k linhas, o processo separado do Postgres compensa em Rust (3,4 vs 1,0 RPS) e Go (2,5 vs 2,0 RPS).",
-    io_in_tx: "Dobrar SQLite para 1000m dá ganho zero (36,8 vs 36,6 RPS), usando menos de 0,1 core. Postgres chega a 541 RPS.",
+    crud_read: "Em 1.0 vCPU igual, SQLite (mmap 1GB) entrega 2,5× mais RPS no Rust (10.997 vs 4.402) e 1,75× no Go (7.514 vs 4.287), com 43–71% menos CPU/req.",
+    crud_write: "Comparando durabilidades equivalentes: Postgres async (2.482 RPS) bate tanto SQLite padrão (1.101) quanto SQLite Batch TX (2.021). Mesmo Postgres durável (1.403–1.489) supera SQLite padrão em 1000m.",
+    join_report: "SQLite 1000m domina com 893 RPS no Express (3,8× Express+PG) e 673 RPS no Rust (2,5× Rust+PG), sem serialização TCP.",
+    fts_search: "Express + SQLite (904 RPS) supera Postgres 1000m (293 RPS) por 3,1×. Em Go (modernc), SQLite (392) ainda vence Postgres (286) por 1,37×.",
+    tx_orders: "Com 1000m compartilhado, Postgres durável (1.082 RPS Rust) passa SQLite padrão (802 RPS), mas SQLite Batch TX (SAVEPOINT) vira o jogo com 1.728 RPS (contra 1.326 do PG async).",
+    csv_export: "Em Rust, Postgres (4,7 RPS) bate SQLite (0,8 RPS) por quase 6× (canal async do sqlx-sqlite). Em Express, SQLite com stmt.iterate() (2,8 RPS) vence Postgres (1,8 RPS).",
+    io_in_tx: "Nem 1000m nem Batch TX salvam o SQLite de I/O na transação (~36 RPS). Postgres durável faz 574 RPS (16×) e Postgres async chega a 800 RPS (22,5×).",
   };
 
   function renderChart2() {
     const sc = st.c2Scenario;
     const axis2 = document.getElementById("c2-axis2").value;
     const stacks = ["rust-poem", "go-stdlib", "node-express"];
-    const series = [
-      { name: "SQLite 500m", color: "#5b9cf6", suffix: "_sqlite_loopback_500m" },
-      { name: "SQLite 1000m", color: "#2d6cdf", suffix: "_sqlite_loopback_1000m" },
-      { name: "Postgres 500m+500m", color: "#34c78e", suffix: "_postgres_loopback_500m" },
-    ];
+    const hasWriteVariants = ["crud_write", "tx_orders", "io_in_tx"].includes(sc);
+    const series = hasWriteVariants
+      ? [
+          { name: "SQLite 1000m", color: "#5b9cf6", suffix: "_sqlite_loopback_1000m" },
+          { name: "SQLite Batch TX", color: "#2563eb", suffix: "_sqlite-batch_loopback_1000m" },
+          { name: "PG 1000m durável", color: "#34c78e", suffix: "_postgres_loopback_1000m" },
+          { name: "PG 1000m async", color: "#059669", suffix: "_postgres-async_loopback_1000m" },
+        ]
+      : [
+          { name: "SQLite 500m", color: "#7db3fa", suffix: "_sqlite_loopback_500m" },
+          { name: "SQLite 1000m", color: "#2d6cdf", suffix: "_sqlite_loopback_1000m" },
+          { name: "PG 1000m shared", color: "#34c78e", suffix: "_postgres_loopback_1000m" },
+        ];
     const m2 = axis2 ? METRIC_META[axis2] : null;
     const groups = stacks.map((s) => {
-      const r5 = findRun(`${s}_sqlite_loopback_500m`, sc);
-      const r1 = findRun(`${s}_sqlite_loopback_1000m`, sc);
-      return {
-        label: STACK_MAP[s].short,
-        sublabel: r5 && r1 && r5.rps > 0 ? `500m→1k: ${fmtNum(r1.rps / r5.rps, 2)}×` : "",
-        bars: series.map((sr) => {
-          const r = findRun(`${s}${sr.suffix}`, sc);
-          return { series: sr.name, value: r?.rps || 0, display: r ? METRIC_META.rps.fmt(r.rps) : "-", v2: r && axis2 ? r[axis2] : null, color: sr.color, ttHtml: r ? runTooltipHtml(r) : "" };
-        }),
-      };
+      const bars = series.map((sr) => {
+        const r = findRun(`${s}${sr.suffix}`, sc);
+        if (!r) return null;
+        return { series: sr.name, value: r.rps, display: METRIC_META.rps.fmt(r.rps), v2: axis2 ? r[axis2] : null, color: sr.color, ttHtml: runTooltipHtml(r) };
+      }).filter(Boolean);
+      const rSq = findRun(`${s}_sqlite_loopback_1000m`, sc);
+      const rPg = findRun(`${s}_postgres_loopback_1000m`, sc);
+      const sub = rSq && rPg && rPg.rps > 0 ? `SQLite/PG: ${fmtNum(rSq.rps / rPg.rps, 2)}×` : "";
+      return { label: STACK_MAP[s].short, sublabel: sub, bars };
     });
     const { svg, tooltips } = buildGroupedDualAxisSVG({
       groups, seriesLegend: series, y1Label: `RPS (${SCENARIO_MAP[sc].short})`, y1Fmt: METRIC_META.rps.fmt,
-      y2Label: m2 ? m2.label : null, y2Fmt: m2 ? m2.fmt : null, width: 940, height: 280,
+      y2Label: m2 ? m2.label : null, y2Fmt: m2 ? m2.fmt : null, width: 940, height: 285,
     });
     const frame = document.getElementById("chart-sqlite-pg");
     frame.innerHTML = svg;
@@ -622,41 +633,55 @@
     const cap = document.getElementById("c3-analysis");
 
     if (st.c3Mode === "compiled") {
-      const dbs = [
-        { id: "sqlite", name: "SQLite 500m", color: DB_MAP.sqlite.color },
-        { id: "postgres", name: "PostgreSQL 17", color: DB_MAP.postgres.color },
-        { id: "mysql", name: "MySQL 8.4", color: DB_MAP.mysql.color },
-      ];
+      const isWrite = ["crud_write", "tx_orders", "io_in_tx", "image_upload"].includes(sc);
+      const dbs = isWrite
+        ? [
+            { suffix: "_sqlite_loopback_1000m", name: "SQLite 1k", color: "#5b9cf6" },
+            { suffix: "_sqlite-batch_loopback_1000m", name: "SQLite Batch", color: "#2563eb" },
+            { suffix: "_postgres_loopback_1000m", name: "PG durável", color: "#34c78e" },
+            { suffix: "_postgres-async_loopback_1000m", name: "PG async", color: "#059669" },
+            { suffix: "_mysql_loopback_1000m", name: "MySQL durável", color: "#e5a03b" },
+            { suffix: "_mysql-async_loopback_1000m", name: "MySQL async", color: "#b45309" },
+          ]
+        : [
+            { suffix: "_sqlite_loopback_1000m", name: "SQLite 1k", color: DB_MAP.sqlite.color },
+            { suffix: "_postgres_loopback_1000m", name: "PostgreSQL 17", color: DB_MAP.postgres.color },
+            { suffix: "_mysql_loopback_1000m", name: "MySQL 8.4", color: DB_MAP.mysql.color },
+          ];
       const groups = ["rust-poem", "go-stdlib"].map((s) => ({
         label: STACK_MAP[s].name,
         sublabel: "",
         bars: dbs.map((db) => {
-          const r = findRun(`${s}_${db.id}_loopback_500m`, sc);
-          return { series: db.name, value: r?.rps || 0, display: r ? METRIC_META.rps.fmt(r.rps) : "-", v2: r && axis2 ? r[axis2] : null, color: db.color, ttHtml: r ? runTooltipHtml(r) : "" };
-        }),
+          const r = findRun(`${s}${db.suffix}`, sc);
+          if (!r) return null;
+          return { series: db.name, value: r.rps, display: METRIC_META.rps.fmt(r.rps), v2: axis2 ? r[axis2] : null, color: db.color, ttHtml: runTooltipHtml(r) };
+        }).filter(Boolean),
       }));
+      const usedLegend = dbs.filter((db) => groups.some((g) => g.bars.some((b) => b.series === db.name)));
       const { svg, tooltips } = buildGroupedDualAxisSVG({
-        groups, seriesLegend: dbs, y1Label: `RPS (${SCENARIO_MAP[sc].short})`, y1Fmt: METRIC_META.rps.fmt,
-        y2Label: m2 ? m2.label : null, y2Fmt: m2 ? m2.fmt : null, width: 940, height: 275,
+        groups, seriesLegend: usedLegend, y1Label: `RPS (${SCENARIO_MAP[sc].short})`, y1Fmt: METRIC_META.rps.fmt,
+        y2Label: m2 ? m2.label : null, y2Fmt: m2 ? m2.fmt : null, width: 940, height: 280,
       });
       frame.innerHTML = svg;
       bindTooltips(frame.querySelector("svg"), tooltips);
-      cap.innerHTML = `Postgres 17 venceu MySQL 8.4 nos 8 cenários sob 0.5 vCPU (até 5,2× em escrita) consumindo metade da RAM (202 a 350 MB vs 581 a 728 MB).`;
+      cap.innerHTML = isWrite
+        ? `Desligando o <code>fsync</code> por commit (equivalente ao SQLite <code>NORMAL</code>), MySQL salta <strong>5,74×</strong> em escrita (243 → 1.392 RPS) e Postgres sobe para <strong>2.482 RPS</strong>. Em <code>tx_orders</code>, SQLite Batch TX (<code>SAVEPOINT</code>) lidera em Rust com 1.728 RPS.`
+        : `Em 1.0 vCPU compartilhado, Postgres 17 vence MySQL 8.4 em todos os cenários usando 2–3× menos RAM (~150–250 MB vs ~600–680 MB), enquanto SQLite embarcado domina leitura e join.`;
     } else {
       const runs = [
-        findRun("node-express_sqlite_loopback_500m", sc),
-        findRun("node-express_postgres_loopback_500m", sc),
-        findRun("node-express-mongo_mongodb_loopback_500m", sc),
-        findRun("node-nestjs_mysql_loopback_500m", sc),
+        findRun("node-express_sqlite_loopback_1000m", sc),
+        findRun("node-express_postgres_loopback_1000m", sc),
+        findRun("node-express_mysql_loopback_1000m", sc),
+        findRun("node-express-mongo_mongodb_loopback_1000m", sc),
       ].filter(Boolean);
       const { svg, tooltips } = buildHorizontalDualAxisSVG({
         items: runs.map((r) => ({
-          label: r.stack === "node-nestjs" ? "MySQL 8.4 (ref. NestJS)" : `${DB_MAP[r.db].name} (Express)`,
+          label: `${DB_MAP[r.db].name} (Express)`,
           v1: r.rps,
           v1Display: r.total_reqs === 0 ? "0 (timeout)" : METRIC_META.rps.fmt(r.rps),
           v2: axis2 ? r[axis2] : null,
           color: DB_MAP[r.db].color,
-          flagText: r.flags.includes("no_acid_tx") ? "(sem ACID)" : "",
+          flagText: "",
           ttHtml: runTooltipHtml(r),
         })),
         m1Label: `${SCENARIO_MAP[sc].short} (RPS)`,
@@ -664,21 +689,20 @@
         m2Label: m2 ? m2.label : null,
         m2Fmt: m2 ? m2.fmt : null,
         width: 940,
-        rowHeight: 36,
+        rowHeight: 38,
       });
       frame.innerHTML = svg;
       bindTooltips(frame.querySelector("svg"), tooltips);
-      cap.innerHTML = `MongoDB 8 passou Postgres em <code>crud_write</code> (590 vs 574 RPS), mas caiu para 16,1 RPS em <code>join_report</code>, 38,8 RPS em FTS e deu timeout no CSV. MySQL aparece via NestJS como referência.` +
-        (sc === "tx_orders" || sc === "io_in_tx" ? `<span class="warn-line">Ressalva: MongoDB rodou standalone, sem transação ACID multi-documento.</span>` : "");
+      cap.innerHTML = `Agora com todos os 4 bancos no <strong>mesmo Express 5 + 1.0 vCPU compartilhado</strong> e MongoDB em Replica Set ACID real: Postgres lidera escrita/TX/I/O-in-TX, SQLite domina leituras/joins/CSV, MySQL surpreende em <code>crud_read</code> (2.770 RPS) e MongoDB fica atrás em todos os cenários relacionais e transacionais.`;
     }
   }
 
   function renderChart4() {
-    const scs = ["crud_read", "crud_write", "fts_search", "tx_orders", "join_report", "io_in_tx"];
+    const scs = ["crud_read", "fts_search", "join_report", "crud_write", "tx_orders", "io_in_tx"];
     const cfg = {
-      "node-sqlite": ["node-express_sqlite_loopback_500m", "node-nestjs_sqlite_loopback_500m", "Express (52 MB)", "NestJS (143 MB)", "#84cc46", "#e066a6", "NestJS + TypeORM custa 46% a 49% menos RPS e 2,7× mais RAM no CRUD simples, diminuindo para 7% a 15% em queries pesadas."],
-      "node-pg": ["node-express_postgres_loopback_500m", "node-nestjs_postgres_loopback_500m", "Express (53 MB)", "NestJS (113 MB)", "#84cc46", "#e066a6", "No Postgres, o custo do NestJS aparece forte no CRUD (-43% a -53%), mas desaparece quando o banco vira gargalo."],
-      "go-sqlite": ["go-stdlib_sqlite_loopback_500m", "go-gin_sqlite_loopback_500m", "Go net/http", "Go Gin", "#45b3e8", "#26c0d3", "Empate técnico (1% a 6%). <span class='warn-line'>A queda de 34,7% do Gin em fts_search está marcada para reteste (SQL e driver idênticos).</span>"],
+      "node-sqlite": ["node-express_sqlite_loopback_1000m", "node-nestjs_sqlite_loopback_1000m", "Express (47 MB)", "NestJS (144 MB)", "#84cc46", "#e066a6", "No SQLite 1000m, NestJS + TypeORM custa -39% em crud_read e -33% em crud_write (3× mais RAM), mas empata em FTS (910 vs 904) e tx_orders (818 vs 830)."],
+      "node-pg": ["node-express_postgres_loopback_1000m", "node-nestjs_postgres_loopback_1000m", "Express (79 MB)", "NestJS (162 MB)", "#84cc46", "#e066a6", "No Postgres 1000m, o custo do NestJS aparece forte no CRUD simples (-34% read, -57% write), mas desaparece em FTS, join, tx_orders e io_in_tx."],
+      "go-sqlite": ["go-stdlib_sqlite_loopback_1000m", "go-gin_sqlite_loopback_1000m", "Go net/http", "Go Gin", "#45b3e8", "#26c0d3", "Em banco limpo, empate absoluto em FTS (392,3 vs 392,1 RPS = 0,05%) e dentro de 1–7% nos demais cenários — a anomalia antiga de -34,7% era estado sujo pós crud_write."],
     }[st.c4Pair];
 
     const groups = scs.map((sc) => {
@@ -695,7 +719,7 @@
     });
     const { svg, tooltips } = buildGroupedDualAxisSVG({
       groups, seriesLegend: [{ name: cfg[2], color: cfg[4] }, { name: cfg[3], color: cfg[5] }],
-      y1Label: "RPS (500m)", y1Fmt: METRIC_META.rps.fmt, width: 540, height: 265,
+      y1Label: "RPS (1000m)", y1Fmt: METRIC_META.rps.fmt, width: 540, height: 265,
     });
     const frame = document.getElementById("chart-frameworks");
     frame.innerHTML = svg;
@@ -704,54 +728,69 @@
   }
 
   function renderChart5() {
-    const db = st.c5Db;
-    const scs = db === "postgres" ? ["crud_read", "crud_write", "tx_orders", "io_in_tx", "fts_search", "join_report"] : ["crud_read", "crud_write", "tx_orders", "io_in_tx"];
-    const groups = scs.map((sc) => {
-      const rc = findRun(`java-spring_${db}_loopback_500m`, sc);
-      const rw = findRun(`java-spring_${db}_loopback_500m_warm`, sc);
-      return {
-        label: SCENARIO_MAP[sc].short,
-        sublabel: rc && rw ? `${fmtNum(rw.rps / rc.rps, 2)}×` : "",
-        bars: [
-          { series: "Fria", value: rc?.rps || 0, display: fmtNum(rc?.rps || 0, 0), color: "#647084", ttHtml: rc ? runTooltipHtml(rc) : "" },
-          { series: "Warm", value: rw?.rps || 0, display: fmtNum(rw?.rps || 0, 0), color: "#e5b83b", ttHtml: rw ? runTooltipHtml(rw) : "" },
-        ],
-      };
-    });
-    const { svg, tooltips } = buildGroupedDualAxisSVG({
-      groups, seriesLegend: [{ name: "JVM fria", color: "#647084" }, { name: "JVM aquecida", color: "#e5b83b" }],
-      y1Label: `RPS (${db})`, y1Fmt: METRIC_META.rps.fmt, width: 540, height: 265,
-    });
+    const mode = st.c5Db;
     const frame = document.getElementById("chart-java-warm");
-    frame.innerHTML = svg;
-    bindTooltips(frame.querySelector("svg"), tooltips);
-    document.getElementById("c5-analysis").innerHTML =
-      db === "postgres"
-        ? "Em 500m, o C2 JIT leva 20 a 40s para compilar as rotas quentes, causando salto de 5,36× em <code>crud_read</code> (174 para 931 RPS) e 4,31× em <code>crud_write</code>."
-        : "No MySQL, o ganho após aquecimento chega a 4,96× em <code>crud_read</code> (110 para 547 RPS). Apenas os 4 cenários sensíveis ao JIT foram re-medidos.";
+    if (mode === "postgres") {
+      const scs = ["crud_read", "fts_search", "join_report", "crud_write", "tx_orders", "io_in_tx"];
+      const groups = scs.map((sc) => {
+        const rc = findRun("java-spring_postgres_loopback_1000m", sc);
+        const rw = findRun("java-spring_postgres_loopback_1000m_warm", sc);
+        return {
+          label: SCENARIO_MAP[sc].short,
+          sublabel: rc && rw ? `${fmtNum(rw.rps / rc.rps, 2)}×` : "",
+          bars: [
+            { series: "Fria", value: rc?.rps || 0, display: fmtNum(rc?.rps || 0, 0), color: "#647084", ttHtml: rc ? runTooltipHtml(rc) : "" },
+            { series: "Warm", value: rw?.rps || 0, display: fmtNum(rw?.rps || 0, 0), color: "#e5b83b", ttHtml: rw ? runTooltipHtml(rw) : "" },
+          ],
+        };
+      });
+      const { svg, tooltips } = buildGroupedDualAxisSVG({
+        groups, seriesLegend: [{ name: "JVM fria", color: "#647084" }, { name: "JVM aquecida", color: "#e5b83b" }],
+        y1Label: "RPS (Java PG 1000m)", y1Fmt: METRIC_META.rps.fmt, width: 540, height: 265,
+      });
+      frame.innerHTML = svg;
+      bindTooltips(frame.querySelector("svg"), tooltips);
+      document.getElementById("c5-analysis").innerHTML = "Mesmo em 1000m, o C2 JIT salta 2,38× em <code>crud_read</code> (430 → 1.021 RPS) e 1,54× em <code>join_report</code> (166 → 255 RPS via JdbcTemplate, superando Go e Express).";
+    } else {
+      const scs = ["crud_read", "fts_search", "join_report", "crud_write", "tx_orders", "io_in_tx"];
+      const groups = scs.map((sc) => {
+        const r5 = findRun("rust-poem_sqlite_loopback_500m", sc);
+        const r1 = findRun("rust-poem_sqlite_loopback_1000m", sc);
+        return {
+          label: SCENARIO_MAP[sc].short,
+          sublabel: r5 && r1 ? `${fmtNum(r1.rps / r5.rps, 2)}×` : "",
+          bars: [
+            { series: "500m", value: r5?.rps || 0, display: fmtNum(r5?.rps || 0, r5?.rps >= 100 ? 0 : 1), color: "#7db3fa", ttHtml: r5 ? runTooltipHtml(r5) : "" },
+            { series: "1000m", value: r1?.rps || 0, display: fmtNum(r1?.rps || 0, r1?.rps >= 100 ? 0 : 1), color: "#2d6cdf", ttHtml: r1 ? runTooltipHtml(r1) : "" },
+          ],
+        };
+      });
+      const { svg, tooltips } = buildGroupedDualAxisSVG({
+        groups, seriesLegend: [{ name: "SQLite 500m", color: "#7db3fa" }, { name: "SQLite 1000m", color: "#2d6cdf" }],
+        y1Label: "RPS (Rust SQLite)", y1Fmt: METRIC_META.rps.fmt, width: 540, height: 265,
+      });
+      frame.innerHTML = svg;
+      bindTooltips(frame.querySelector("svg"), tooltips);
+      document.getElementById("c5-analysis").innerHTML = "Dobrar CPU de 500m para 1000m quase dobra leituras/joins/FTS (1,53–1,95×), mas dá <strong>ganho zero</strong> em escrita WAL (1.090 → 1.101), TX (790 → 802) e <code>io_in_tx</code> (35,2 → 35,6).";
+    }
   }
 
   function renderChart6() {
     const sc = document.getElementById("c6-scenario").value;
     const show2 = document.getElementById("c6-axis2").checked;
     const targets = [
-      ["rust-poem_sqlite", "Rust SQLite"],
-      ["go-stdlib_sqlite", "Go SQLite"],
-      ["node-express_sqlite", "Express SQLite"],
-      ["go-stdlib_postgres", "Go PG"],
-      ["java-spring_postgres", "Java PG"],
+      ["rust-poem_sqlite", "Rust SQLite (1k)"],
+      ["go-stdlib_postgres", "Go PG (1k)"],
     ];
     const nets = [
-      { id: "loopback", name: "Loopback", color: "#5b9cf6" },
-      { id: "tailscale", name: "Tailscale (~23ms)", color: "#34c78e" },
-      { id: "wan-cf", name: "WAN (~166ms)", color: "#e5a03b" },
+      { id: "loopback", name: "Loopback (<1ms)", color: "#5b9cf6" },
+      { id: "wan-cf", name: "WAN Cloudflare (GitHub CI ~200ms)", color: "#e5a03b" },
     ];
     const groups = targets.map(([k, name]) => ({
       label: name,
       sublabel: "",
       bars: nets.map((n) => {
-        let r = findRun(`${k}_${n.id}_500m`, sc);
-        if (k === "java-spring_postgres" && n.id === "loopback") r = findRun("java-spring_postgres_loopback_500m_warm", sc) || r;
+        const r = findRun(`${k}_${n.id}_1000m`, sc);
         return r ? { series: n.name, value: r.rps, display: fmtNum(r.rps, r.rps >= 100 ? 0 : 1), v2: show2 ? r.api_cores : null, color: n.color, ttHtml: runTooltipHtml(r) } : null;
       }).filter(Boolean),
     })).filter((g) => g.bars.length);
@@ -765,20 +804,20 @@
     bindTooltips(frame.querySelector("svg"), tooltips);
 
     const notes = {
-      crud_read: "Em 23 ms de RTT, Rust (1.343), Go (1.328) e Express (1.191) encostam no limite de concorrência, mas Rust usa 0,253 cores contra 0,421 do Express (-40% CPU). Java no Tailscale rodou frio.",
-      csv_export: "<span class='warn-line'>Cloudflare cacheou .csv automaticamente em WAN (5,6 a 5,8 RPS com ~0% CPU na origem). Sempre envie Cache-Control: no-store.</span>",
-      image_upload: "No Tailscale, todas as stacks convergem para 44 a 45 RPS (~92 Mbps de uplink).",
-      io_in_tx: "Mesmo com 166 ms na WAN, SQLite segue travado em 35,4 RPS enquanto Go + Postgres entrega 112 RPS.",
+      crud_read: "Rodando loadgen no GitHub Actions via Cloudflare (~200 ms RTT), a concorrência 32 limita ambas as stacks em ~137–144 RPS (usando apenas 0,04–0,06 cores na origem).",
+      csv_export: "Com <code>Cache-Control: private, no-store</code> (<code>cf-cache-status: BYPASS</code>), o CSV bate de verdade na origem: Go + PG entrega <strong>2,2 RPS</strong> vs 0,9 RPS do Rust + SQLite.",
+      io_in_tx: "Mesmo com ~200 ms de RTT na WAN, SQLite segue travado no lock global em <strong>33,8 RPS</strong> (p50 644 ms) enquanto Go + Postgres entrega <strong>107,8 RPS</strong> (3,2× mais).",
+      image_upload: "Upload de 256 KB pela WAN estabiliza em 16–23 RPS (~4–6 MB/s) limitado pelo RTT + TLS da Cloudflare.",
     };
-    document.getElementById("c6-analysis").innerHTML = notes[sc] || "Em consultas pesadas (join, FTS), o gargalo continua na CPU do servidor e o Tailscale quase não reduz o RPS.";
+    document.getElementById("c6-analysis").innerHTML = notes[sc] || "Sobre ~200 ms de RTT via Cloudflare, o gargalo migra do servidor para a latência de rede, exceto em <code>csv_export</code> e <code>io_in_tx</code>.";
   }
 
   function renderChart7() {
     const show2 = document.getElementById("c7-axis2").checked;
-    const scs = ["crud_read", "crud_write", "tx_orders", "join_report", "csv_export"];
+    const scs = ["crud_read", "fts_search", "join_report", "csv_export", "crud_write", "tx_orders"];
     const groups = scs.map((sc) => {
-      const rp = findRun("go-stdlib_postgres_loopback_500m", sc);
-      const rt = findRun("go-stdlib_postgres-tls_loopback_500m", sc);
+      const rp = findRun("go-stdlib_postgres_loopback_1000m", sc);
+      const rt = findRun("go-stdlib_postgres-tls_loopback_1000m", sc);
       const dr = ((rt.rps - rp.rps) / rp.rps) * 100;
       const dc = ((rt.total_cpu_us_per_req - rp.total_cpu_us_per_req) / rp.total_cpu_us_per_req) * 100;
       return {
@@ -786,19 +825,19 @@
         sublabel: `${fmtNum(dr, 1)}%`,
         bars: [
           { series: "Plain", value: rp.rps, display: fmtNum(rp.rps, rp.rps >= 100 ? 0 : 1), color: "#34c78e", ttHtml: runTooltipHtml(rp) },
-          { series: "TLS", value: rt.rps, display: fmtNum(rt.rps, rt.rps >= 100 ? 0 : 1), color: "#45b3e8", v2: show2 ? dc : null, ttHtml: runTooltipHtml(rt, [["Delta RPS", `${fmtNum(dr, 1)}%`], ["Delta CPU", `+${fmtNum(dc, 1)}%`]]) },
+          { series: "TLS", value: rt.rps, display: fmtNum(rt.rps, rt.rps >= 100 ? 0 : 1), color: "#45b3e8", v2: show2 ? dc : null, ttHtml: runTooltipHtml(rt, [["Delta RPS", `${fmtNum(dr, 1)}%`], ["Delta CPU", `${dc >= 0 ? "+" : ""}${fmtNum(dc, 1)}%`]]) },
         ],
       };
     });
     const { svg, tooltips } = buildGroupedDualAxisSVG({
       groups, seriesLegend: [{ name: "Plain (disable)", color: "#34c78e" }, { name: "TLS (require)", color: "#45b3e8" }],
-      y1Label: "RPS (Go + PG)", y1Fmt: METRIC_META.rps.fmt,
-      y2Label: show2 ? "Delta CPU (%)" : null, y2Fmt: show2 ? (v) => `+${fmtNum(v, 0)}%` : null, width: 540, height: 265,
+      y1Label: "RPS (Go + PG 1000m)", y1Fmt: METRIC_META.rps.fmt,
+      y2Label: show2 ? "Delta CPU (%)" : null, y2Fmt: show2 ? (v) => `${v >= 0 ? "+" : ""}${fmtNum(v, 0)}%` : null, width: 540, height: 265,
     });
     const frame = document.getElementById("chart-tls");
     frame.innerHTML = svg;
     bindTooltips(frame.querySelector("svg"), tooltips);
-    document.getElementById("c7-analysis").innerHTML = "Com pool persistente em ARM64, AES-GCM custou -12,8% em leitura (+23,3% CPU/req) e -20,0% em transações (+20,1% CPU/req), caindo para -4% a -5% em join e CSV.";
+    document.getElementById("c7-analysis").innerHTML = "Em 1000m ARM64 com pool persistente, AES-GCM custou -18,4% em leitura (+22,9% CPU/req) e -15,5% em transações (+23,4% CPU/req), com impacto pequeno em join (-3,6%) e escrita (-8,1%).";
   }
 
   // ---------- Explorer (Tab 2) ----------
@@ -811,7 +850,7 @@
       if (inp.checked) expDbs.add(inp.value); else expDbs.delete(inp.value);
       renderExplorer();
     }));
-    ["exp-scenario", "exp-net", "exp-cpu", "exp-metric1", "exp-metric2", "exp-sort", "exp-hide-cold", "exp-hide-cdn", "exp-scatter-x", "exp-scatter-y", "exp-scatter-log"]
+    ["exp-scenario", "exp-net", "exp-cpu", "exp-metric1", "exp-metric2", "exp-sort", "exp-hide-cold", "exp-hide-async", "exp-scatter-x", "exp-scatter-y", "exp-scatter-log"]
       .forEach((id) => document.getElementById(id).addEventListener("change", renderExplorer));
   }
 
@@ -823,13 +862,13 @@
     const m2Key = document.getElementById("exp-metric2").value;
     const sortDir = document.getElementById("exp-sort").value;
     const hideCold = document.getElementById("exp-hide-cold").checked;
-    const hideCdn = document.getElementById("exp-hide-cdn").checked;
+    const hideAsync = document.getElementById("exp-hide-async").checked;
 
     let rows = RUNS.filter((r) => r.scenario === sc && expDbs.has(r.db));
     if (net !== "all") rows = rows.filter((r) => r.net === net);
     if (cpu !== "all") rows = rows.filter((r) => r.cpu_limit === cpu);
     if (hideCold) rows = rows.filter((r) => !r.flags.includes("jvm_cold"));
-    if (hideCdn) rows = rows.filter((r) => !r.flags.includes("cdn_cached"));
+    if (hideAsync) rows = rows.filter((r) => r.db_mode !== "async" && r.db_mode !== "batch");
 
     rows.sort((a, b) => {
       if (sortDir === "name") return shortConfigName(a).localeCompare(shortConfigName(b));
@@ -1090,7 +1129,7 @@
     renderStaticSections();
 
     makePills("c1-scenarios", SCENARIOS.map((s) => ({ id: s.id, label: s.short })), st.c1Scenario, (id) => { st.c1Scenario = id; renderChart1(); });
-    ["c1-axis2", "c1-include-1000m", "c1-include-cold"].forEach((id) => document.getElementById(id).addEventListener("change", renderChart1));
+    ["c1-axis2", "c1-include-async", "c1-include-500m", "c1-include-cold"].forEach((id) => document.getElementById(id).addEventListener("change", renderChart1));
 
     makePills("c2-scenarios", [
       { id: "crud_read", label: "CRUD Read" }, { id: "crud_write", label: "CRUD Write" }, { id: "join_report", label: "Join 4x" },

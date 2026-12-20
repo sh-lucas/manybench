@@ -240,11 +240,7 @@ EOF
                 command:
                   - sh
                   - -c
-                  - |
-                    for i in $(seq 1 30); do
-                      mongosh --quiet --eval "try { rs.status(); } catch(e) { rs.initiate({_id:'rs0', members:[{_id:0, host:'127.0.0.1:27017'}]}); }" >/dev/null 2>&1 && break
-                      sleep 1
-                    done
+                  - "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do mongosh --quiet --eval \"try { rs.status(); } catch(e) { rs.initiate({_id:'rs0', members:[{_id:0, host:'127.0.0.1:27017'}]}); }\" >/dev/null 2>&1 && break; sleep 1; done"
           volumeMounts:
             - name: dbdata
               mountPath: /data/db

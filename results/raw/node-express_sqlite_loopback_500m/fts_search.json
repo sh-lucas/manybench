@@ -2,50 +2,70 @@
   "meta": {
     "stack": "node-express",
     "db": "sqlite",
+    "db_mode": "durable",
     "net": "loopback",
     "cpu_limit": "500m",
+    "shared_pod": true,
     "label": "node-express_sqlite_loopback_500m"
   },
   "load": {
     "scenario": "fts_search",
-    "target_url": "http://10.43.0.10:8080",
+    "target_url": "http://10.43.58.56:8080",
     "concurrency": 24,
     "warmup_sec": 0,
     "duration_sec": 12.001,
-    "total_reqs": 4510,
-    "success_reqs": 4510,
+    "total_reqs": 5730,
+    "success_reqs": 5730,
     "error_reqs": 0,
     "status_counts": {
-      "200": 4510
+      "200": 5730
     },
-    "rps": 375.79,
-    "success_rps": 375.79,
-    "bytes_read": 30069621,
-    "mb_per_sec": 2.39,
-    "latency_ms_mean": 63.578,
-    "latency_ms_p50": 77.431,
-    "latency_ms_p90": 83.599,
-    "latency_ms_p95": 86.256,
-    "latency_ms_p99": 115.34,
-    "latency_ms_max": 494.395
+    "rps": 477.46,
+    "success_rps": 477.46,
+    "bytes_read": 38456046,
+    "mb_per_sec": 3.06,
+    "latency_ms_mean": 49.99,
+    "latency_ms_p50": 38.114,
+    "latency_ms_p90": 74.955,
+    "latency_ms_p95": 76.578,
+    "latency_ms_p99": 99.277,
+    "latency_ms_max": 109.786
   },
   "telemetry": {
-    "window_sec": 12.864,
-    "vm_cpu_pct": 36.03,
+    "window_sec": 12.257,
+    "cores_denom_sec": 12.257,
+    "vm_cpu_pct": 38.37,
     "api": {
-      "usage_usec": 6042659,
-      "user_usec": 5638258,
-      "system_usec": 404400,
-      "avg_cores": 0.4697,
-      "cpu_usec_per_req": 1339.84,
-      "nr_periods": 123,
+      "usage_usec": 6029816,
+      "user_usec": 5488477,
+      "system_usec": 541339,
+      "avg_cores": 0.4919,
+      "cpu_usec_per_req": 1052.32,
+      "nr_periods": 122,
       "nr_throttled": 120,
-      "throttled_pct": 97.56,
-      "throttled_usec": 5587664,
-      "mem_current_mb": 61.37,
-      "mem_peak_mb": 62.52
+      "throttled_pct": 98.36,
+      "throttled_usec": 5092490,
+      "mem_current_mb": 53.28,
+      "mem_peak_mb": 53.68,
+      "mem_anon_mb": 50.75,
+      "mem_file_mb": 0.22
     },
     "db": null,
-    "total_cpu_usec_per_req": 1339.84
+    "pod": {
+      "usage_usec": 6029816,
+      "user_usec": 5487670,
+      "system_usec": 542147,
+      "avg_cores": 0.4919,
+      "cpu_usec_per_req": 1052.32,
+      "nr_periods": 122,
+      "nr_throttled": 120,
+      "throttled_pct": 98.36,
+      "throttled_usec": 5609558,
+      "mem_current_mb": 64.37,
+      "mem_peak_mb": 66.18,
+      "mem_anon_mb": 50.79,
+      "mem_file_mb": 11.03
+    },
+    "total_cpu_usec_per_req": 1052.32
   }
 }

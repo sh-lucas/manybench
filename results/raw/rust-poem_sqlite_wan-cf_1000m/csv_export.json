@@ -1,0 +1,72 @@
+{
+  "meta": {
+    "stack": "rust-poem",
+    "db": "sqlite",
+    "db_mode": "durable",
+    "net": "wan-cf",
+    "cpu_limit": "1000m",
+    "shared_pod": true,
+    "loadgen_host": "github-actions",
+    "label": "rust-poem_sqlite_wan-cf_1000m"
+  },
+  "load": {
+    "scenario": "csv_export",
+    "target_url": "https://bench.sh-lucas.dev",
+    "concurrency": 4,
+    "warmup_sec": 0,
+    "duration_sec": 20.001,
+    "total_reqs": 19,
+    "success_reqs": 19,
+    "error_reqs": 0,
+    "status_counts": {
+      "200": 19
+    },
+    "rps": 0.95,
+    "success_rps": 0.95,
+    "bytes_read": 121563444,
+    "mb_per_sec": 5.8,
+    "latency_ms_mean": 3735.371,
+    "latency_ms_p50": 3716.576,
+    "latency_ms_p90": 4505.955,
+    "latency_ms_p95": 4768.92,
+    "latency_ms_p99": 4768.92,
+    "latency_ms_max": 4768.92
+  },
+  "telemetry": {
+    "window_sec": 51.522,
+    "cores_denom_sec": 20.001,
+    "vm_cpu_pct": 29.47,
+    "api": {
+      "usage_usec": 19281408,
+      "user_usec": 13597990,
+      "system_usec": 5683418,
+      "avg_cores": 0.964,
+      "cpu_usec_per_req": 1014810.95,
+      "nr_periods": 205,
+      "nr_throttled": 183,
+      "throttled_pct": 89.27,
+      "throttled_usec": 3591847,
+      "mem_current_mb": 4.86,
+      "mem_peak_mb": 8.47,
+      "mem_anon_mb": 4.11,
+      "mem_file_mb": 0.22
+    },
+    "db": null,
+    "pod": {
+      "usage_usec": 19281409,
+      "user_usec": 13657297,
+      "system_usec": 5624111,
+      "avg_cores": 0.964,
+      "cpu_usec_per_req": 1014811.0,
+      "nr_periods": 205,
+      "nr_throttled": 185,
+      "throttled_pct": 90.24,
+      "throttled_usec": 4587365,
+      "mem_current_mb": 15.95,
+      "mem_peak_mb": 66.29,
+      "mem_anon_mb": 4.15,
+      "mem_file_mb": 11.03
+    },
+    "total_cpu_usec_per_req": 1014810.95
+  }
+}

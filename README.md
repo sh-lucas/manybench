@@ -1,6 +1,6 @@
 # ManyBench
 
-Multi-language, multi-database HTTP API benchmark suite designed for **resource-constrained Kubernetes deployments** (`0.5 vCPU` API + `0.5 vCPU` DB on a `2 vCPU` ARM64 node), with exact **cgroup v2 CPU/RAM telemetry** (`cpu_usec_per_req`, CFS throttling, host `/proc/stat` verification) across **8 real-world workloads**.
+Multi-language, multi-database HTTP API benchmark suite designed for **resource-constrained Kubernetes deployments** (**`1.0 vCPU` shared Pod** via K8s `PodLevelResources` + native sidecar DBs on a `2 vCPU` ARM64 node), with exact **cgroup v2 Pod & container CPU/RAM telemetry** (`cpu_usec_per_req`, `anon` vs `file` RAM, CFS throttling, host `/proc/stat` verification) across **8 real-world workloads**.
 
 🌐 **Interactive report & charts**: [sh-lucas.github.io/manybench](https://sh-lucas.github.io/manybench/)  
 👉 **Read the complete analysis and findings in [`REPORT.md`](REPORT.md)**  
@@ -33,17 +33,18 @@ All stacks implement the exact same REST contract against a deterministic **65,0
 7. `image_upload` — 256 KB binary upload with SHA-256 hashing + disk persistence (`POST /api/uploads`)
 8. `io_in_tx` — Real external HTTP call (`mock-io`, 25 ms delay) held inside an open write transaction (`POST /api/orders/with-io`)
 
-## Headline Numbers (Loopback, `0.5 vCPU` API + `0.5 vCPU` DB)
+## Headline Numbers (Loopback, Equal `1.0 vCPU` Total Budget)
 
-| Scenario | Top SQLite (`500m` / `1000m`) | Top PostgreSQL 17 (`500m+500m`) | Top MySQL 8.4 (`500m+500m`) | MongoDB 8 (`500m+500m`) |
-|---|---|---|---|---|
-| `crud_read` | **7,092 / 11,053 RPS** (`rust-poem`) | 3,703 RPS (`go-stdlib`) | 2,687 RPS (`go-stdlib`) | 770 RPS |
-| `crud_write` | 1,051 / 1,063 RPS (`rust` / `go`) | **1,164 RPS** (`rust-poem`) | 223 RPS (`go-stdlib`) | 590 RPS |
-| `fts_search` | **376 / 834 RPS** (`node-express`) | 305 RPS (`go-stdlib`) | 119 RPS (`rust-poem`) | 39 RPS |
-| `tx_orders` | **834 / 840 RPS** (`rust-poem`) | 701 RPS (`rust-poem`) | 425 RPS (`rust-poem`) | 457 RPS |
-| `join_report` | **470 / 894 RPS** (`node-express`) | 139 RPS (`java-spring`) | 83 RPS (`java-spring`) | 16 RPS |
-| `csv_export` | 1.1 / 2.3 RPS (`node-express`) | **3.4 RPS** (`rust-poem`) | 1.4 RPS (`rust` / `go`) | 0.0 RPS (timeout) |
-| `io_in_tx` | 36.8 / 36.7 RPS (lock ceiling) | **541 RPS** (`rust-poem`) | 329 RPS (`rust-poem`) | 295 RPS |
+| Scenario | SQLite (`1000m`, `mmap 1GB`) | SQLite Batch TX (`SAVEPOINT`) | PostgreSQL 17 (`1000m` durable / async) | MySQL 8.4 (`1000m` durable / async) | MongoDB 8 (RS ACID, `1000m`) |
+|---|---|---|---|---|---|
+| `crud_read` | **10,997 RPS** (`rust-poem`) | — | 4,402 RPS (`rust-poem`) | 3,580 RPS (`rust-poem`) | 876 RPS |
+| `fts_search` | **910 RPS** (`node-nestjs`) | — | 340 RPS (`rust-poem`) | 319 RPS (`rust-poem`) | 111 RPS |
+| `join_report` | **893 RPS** (`node-express`) | — | 272 RPS (`rust-poem`) | 165 RPS (`rust-poem`) | 35 RPS |
+| `csv_export` | 2.8 RPS (`node-express`) | — | **4.7 RPS** (`rust-poem`) | 1.9 RPS (`rust` / `go`) | 0.0 RPS (timeout, 4 err) |
+| `crud_write` | 1,168 RPS (`go-stdlib`) | 2,021 RPS (`rust-poem`) | 1,489 / **2,482 RPS** (`go` / `rust`) | 277 / 1,392 RPS (`express` / `rust`) | 372 RPS |
+| `tx_orders` | 832 RPS (`go-gin`) | **1,728 RPS** (`rust-poem`) | 1,082 / 1,326 RPS (`rust-poem`) | 626 / 1,050 RPS (`rust-poem`) | 252 RPS |
+| `io_in_tx` | 36.7 RPS (lock ceiling) | 36.2 RPS (lock ceiling) | 574 / **800 RPS** (`rust-poem`) | 378 / 709 RPS (`rust-poem`) | 183 RPS |
+| `image_upload` | 278 RPS (`go-gin`) | — | **316 RPS** (`go-stdlib`) | 196 / 286 RPS (`go-stdlib`) | 144 RPS |
 
 ## Repository Layout
 
@@ -59,9 +60,9 @@ All stacks implement the exact same REST contract against a deterministic **65,0
 │   ├── cmd/mock-io/        # Low-overhead mock external HTTP service
 │   ├── cmd/cgsnap/         # Cgroup v2 CPU/RAM + /proc/stat collector
 │   └── scripts/            # Suite runner, metric combiner & aggregator
-├── k8s/                    # K3s deployment manifests (500m caps, TLS overlay)
-├── results/                # 213 raw JSON telemetry runs, summary.csv & TABLES.md
-└── .github/workflows/      # Native ARM64 image builds -> GHCR
+├── k8s/                    # K3s deployment manifests (shared 1000m Pods, sidecars, TLS/async/batch)
+├── results/                # 200 raw JSON telemetry runs, summary.csv & TABLES.md
+└── .github/workflows/      # Native ARM64 image builds + GitHub Actions WAN loadgen
 ```
 
 ## Running Locally
