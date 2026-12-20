@@ -1,0 +1,86 @@
+{
+  "meta": {
+    "stack": "go-gin",
+    "db": "postgres",
+    "db_mode": "durable",
+    "topology": "sidecar",
+    "net": "loopback",
+    "cpu_limit": "1000m",
+    "shared_pod": true,
+    "label": "go-gin_postgres_loopback_1000m"
+  },
+  "load": {
+    "scenario": "csv_export",
+    "target_url": "http://10.43.3.33:8080",
+    "concurrency": 4,
+    "warmup_sec": 0,
+    "duration_sec": 20.001,
+    "total_reqs": 65,
+    "success_reqs": 65,
+    "error_reqs": 0,
+    "status_counts": {
+      "200": 65
+    },
+    "rps": 3.25,
+    "success_rps": 3.25,
+    "bytes_read": 415874940,
+    "mb_per_sec": 19.83,
+    "latency_ms_mean": 1198.435,
+    "latency_ms_p50": 1216.969,
+    "latency_ms_p90": 1335.702,
+    "latency_ms_p95": 1487.504,
+    "latency_ms_p99": 1593.266,
+    "latency_ms_max": 1593.266
+  },
+  "telemetry": {
+    "window_sec": 20.252,
+    "cores_denom_sec": 20.252,
+    "vm_cpu_pct": 60.16,
+    "api": {
+      "usage_usec": 10883001,
+      "user_usec": 9621003,
+      "system_usec": 1261997,
+      "avg_cores": 0.5374,
+      "cpu_usec_per_req": 167430.78,
+      "nr_periods": 203,
+      "nr_throttled": 0,
+      "throttled_pct": 0.0,
+      "throttled_usec": 0,
+      "mem_current_mb": 10.86,
+      "mem_peak_mb": 16.74,
+      "mem_anon_mb": 10.25,
+      "mem_file_mb": 0.0
+    },
+    "db": {
+      "usage_usec": 9182818,
+      "user_usec": 8206915,
+      "system_usec": 975904,
+      "avg_cores": 0.4534,
+      "cpu_usec_per_req": 141274.12,
+      "nr_periods": 207,
+      "nr_throttled": 1,
+      "throttled_pct": 0.48,
+      "throttled_usec": 34304,
+      "mem_current_mb": 175.66,
+      "mem_peak_mb": 280.18,
+      "mem_anon_mb": 5.91,
+      "mem_file_mb": 164.57
+    },
+    "pod": {
+      "usage_usec": 20065820,
+      "user_usec": 17951053,
+      "system_usec": 2114767,
+      "avg_cores": 0.9908,
+      "cpu_usec_per_req": 308704.92,
+      "nr_periods": 206,
+      "nr_throttled": 200,
+      "throttled_pct": 97.09,
+      "throttled_usec": 16251019,
+      "mem_current_mb": 186.76,
+      "mem_peak_mb": 290.21,
+      "mem_anon_mb": 16.2,
+      "mem_file_mb": 164.57
+    },
+    "total_cpu_usec_per_req": 308704.9
+  }
+}
