@@ -28,6 +28,7 @@ interface OrderInput {
 
 async function insertOrder(db: Db, tx: Tx, input: OrderInput): Promise<OrderRow> {
   const totalCents = input.productPriceCents * input.quantity;
+  const createdAt = nowIso();
   let id: number;
   if (db.driver === 'sqlite') {
     id = await tx.insert(
@@ -39,7 +40,7 @@ async function insertOrder(db: Db, tx: Tx, input: OrderInput): Promise<OrderRow>
         totalCents,
         'confirmed',
         input.notes,
-        nowIso(),
+        createdAt,
       ],
     );
   } else {
@@ -48,9 +49,16 @@ async function insertOrder(db: Db, tx: Tx, input: OrderInput): Promise<OrderRow>
       [input.userId, input.productId, input.quantity, totalCents, 'confirmed', input.notes],
     );
   }
-  const order = await tx.get<OrderRow>('SELECT * FROM orders WHERE id = ?', [id]);
-  if (!order) throw httpError(500, 'Failed to read created order');
-  return order;
+  return {
+    id,
+    user_id: input.userId,
+    product_id: input.productId,
+    quantity: input.quantity,
+    total_cents: totalCents,
+    status: 'confirmed',
+    notes: input.notes,
+    created_at: createdAt,
+  };
 }
 
 function parseOrderBase(body: Record<string, unknown>): {

@@ -307,5 +307,6 @@ pub async fn export_orders_csv(
             header::CONTENT_DISPOSITION,
             "attachment; filename=\"orders.csv\"",
         )
+        .header(header::CACHE_CONTROL, "private, no-store")
         .body(Body::from_bytes_stream(body_stream))
 }

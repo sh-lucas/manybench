@@ -219,6 +219,7 @@ type phaseStats struct {
 	total        int64
 	success      int64
 	errors       int64
+	cancelled    int64
 	bytesRead    int64
 	statusCounts map[int]int64
 	latenciesMs  []float64
@@ -242,7 +243,7 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 			rng := rand.New(rand.NewSource(int64(1000+workerID) + time.Now().UnixNano()))
 			localLat := make([]float64, 0, 2048)
 			localStatus := make(map[int]int64)
-			var localTotal, localSuccess, localErrors, localBytes int64
+			var localTotal, localSuccess, localErrors, localCancelled, localBytes int64
 			var localErr string
 
 			for {
@@ -262,6 +263,7 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 				resp, err := client.Do(req)
 				if err != nil {
 					if ctx.Err() != nil {
+						localCancelled++
 						break
 					}
 					localTotal++
@@ -275,6 +277,7 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 				resp.Body.Close()
 				dt := float64(time.Since(t0).Microseconds()) / 1000.0
 				if ctx.Err() != nil && readErr != nil {
+					localCancelled++
 					break
 				}
 				localTotal++
@@ -302,6 +305,7 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 				agg.total += localTotal
 				agg.success += localSuccess
 				agg.errors += localErrors
+				agg.cancelled += localCancelled
 				agg.bytesRead += localBytes
 				for k, v := range localStatus {
 					agg.statusCounts[k] += v
@@ -315,6 +319,12 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 		}(w)
 	}
 	wg.Wait()
+	if collect && agg.total == 0 && agg.cancelled > 0 {
+		agg.errors += agg.cancelled
+		if agg.sampleErr == "" {
+			agg.sampleErr = fmt.Sprintf("%d in-flight requests timed out before %.1fs window elapsed", agg.cancelled, dur.Seconds())
+		}
+	}
 	return agg
 }
 

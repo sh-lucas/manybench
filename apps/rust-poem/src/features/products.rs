@@ -245,10 +245,13 @@ pub async fn create_product(
     Data(state): Data<&AppState>,
     Json(req): Json<CreateProductRequest>,
 ) -> Result<(StatusCode, Json<Product>), AppError> {
-    let created_at = now_rfc3339();
-
     let product = match &state.db {
+        DbPool::Sqlite {
+            batcher: Some(batcher),
+            ..
+        } => batcher.create_product(req).await?,
         DbPool::Sqlite { write, .. } => {
+            let created_at = now_rfc3339();
             let res = sqlx::query(
                 "INSERT INTO products (category_id, sku, name, description, price_cents, stock, status, created_at) \
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -294,9 +297,10 @@ pub async fn create_product(
             product_from_pg(&row)
         }
         DbPool::MySql(pool) => {
+            let now = Utc::now();
             let res = sqlx::query(
-                "INSERT INTO products (category_id, sku, name, description, price_cents, stock, status) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO products (category_id, sku, name, description, price_cents, stock, status, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(req.category_id)
             .bind(&req.sku)
@@ -305,18 +309,21 @@ pub async fn create_product(
             .bind(req.price_cents)
             .bind(req.stock)
             .bind(&req.status)
+            .bind(now.naive_utc())
             .execute(pool)
             .await?;
 
-            let id = res.last_insert_id() as i64;
-            let row = sqlx::query(
-                "SELECT id, category_id, sku, name, description, price_cents, stock, status, created_at \
-                 FROM products WHERE id = ?",
-            )
-            .bind(id)
-            .fetch_one(pool)
-            .await?;
-            product_from_mysql(&row)
+            Product {
+                id: res.last_insert_id() as i64,
+                category_id: req.category_id,
+                sku: req.sku,
+                name: req.name,
+                description: req.description,
+                price_cents: req.price_cents,
+                stock: req.stock,
+                status: req.status,
+                created_at: format_utc(now),
+            }
         }
     };
 
@@ -330,10 +337,15 @@ pub async fn update_product(
     Json(req): Json<UpdateProductRequest>,
 ) -> Result<Json<Product>, AppError> {
     let product = match &state.db {
+        DbPool::Sqlite {
+            batcher: Some(batcher),
+            ..
+        } => batcher.update_product(id, req).await?,
         DbPool::Sqlite { write, .. } => {
-            let res = sqlx::query(
+            let row = sqlx::query(
                 "UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? \
-                 WHERE id = ?",
+                 WHERE id = ? \
+                 RETURNING id, category_id, sku, name, description, price_cents, stock, status, created_at",
             )
             .bind(&req.name)
             .bind(&req.description)
@@ -341,20 +353,9 @@ pub async fn update_product(
             .bind(req.stock)
             .bind(&req.status)
             .bind(id)
-            .execute(write)
-            .await?;
-
-            if res.rows_affected() == 0 {
-                return Err(AppError::NotFound("product not found".to_string()));
-            }
-
-            let row = sqlx::query(
-                "SELECT id, category_id, sku, name, description, price_cents, stock, status, created_at \
-                 FROM products WHERE id = ?",
-            )
-            .bind(id)
-            .fetch_one(write)
-            .await?;
+            .fetch_optional(write)
+            .await?
+            .ok_or_else(|| AppError::NotFound("product not found".to_string()))?;
             product_from_sqlite(&row)
         }
         DbPool::Postgres(pool) => {
@@ -411,6 +412,14 @@ pub async fn delete_product(
     Data(state): Data<&AppState>,
     Path(id): Path<i64>,
 ) -> Result<Response, AppError> {
+    if let DbPool::Sqlite {
+        batcher: Some(batcher),
+        ..
+    } = &state.db
+    {
+        batcher.delete_product(id).await?;
+        return Ok(Response::builder().status(StatusCode::NO_CONTENT).finish());
+    }
     let affected = match &state.db {
         DbPool::Sqlite { write, .. } => {
             sqlx::query("DELETE FROM products WHERE id = ?")

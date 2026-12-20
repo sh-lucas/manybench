@@ -179,16 +179,28 @@ func (a *App) handleUpdateProduct(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	_, err := a.writeDB().ExecContext(ctx,
-		a.rebind("UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? WHERE id = ?"),
-		in.Name, in.Description, in.PriceCents, in.Stock, in.Status, id)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
+	if in.Status == "" {
+		in.Status = "active"
 	}
-	row := a.writeDB().QueryRowContext(ctx,
-		a.rebind("SELECT "+productCols+" FROM products WHERE id = ?"), id)
-	p, err := scanProduct(row)
+	var p Product
+	var err error
+	if a.driver == "mysql" {
+		_, err = a.writeDB().ExecContext(ctx,
+			"UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? WHERE id = ?",
+			in.Name, in.Description, in.PriceCents, in.Stock, in.Status, id)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		row := a.writeDB().QueryRowContext(ctx,
+			"SELECT "+productCols+" FROM products WHERE id = ?", id)
+		p, err = scanProduct(row)
+	} else {
+		row := a.writeDB().QueryRowContext(ctx,
+			a.rebind("UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? WHERE id = ? RETURNING "+productCols),
+			in.Name, in.Description, in.PriceCents, in.Stock, in.Status, id)
+		p, err = scanProduct(row)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "product not found"})
 		return
@@ -610,6 +622,7 @@ func (a *App) handleExportOrdersCSV(c *gin.Context) {
 
 	c.Header("Content-Type", "text/csv; charset=utf-8")
 	c.Header("Content-Disposition", `attachment; filename="orders.csv"`)
+	c.Header("Cache-Control", "private, no-store")
 	c.Status(http.StatusOK)
 
 	bw := bufio.NewWriterSize(c.Writer, 64*1024)

@@ -95,6 +95,7 @@ export class ExportsService {
     res.status(200);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="orders.csv"');
+    res.setHeader('Cache-Control', 'private, no-store');
     res.write(CSV_HEADER);
 
     if (this.config.dbDriver === 'sqlite') {

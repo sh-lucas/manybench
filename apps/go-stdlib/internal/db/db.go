@@ -21,18 +21,22 @@ var schemaFiles embed.FS
 
 // Options configures the database connection pools.
 type Options struct {
-	Driver   string
-	URL      string
-	MaxConns int
+	Driver       string
+	URL          string
+	MaxConns     int
+	BatchTx      bool
+	BatchMaxSize int
+	BatchMaxWait time.Duration
 }
 
 // DB owns the connection pool(s) used by the application. SQLite uses a
 // single-connection writer pool and a separate read pool; Postgres and MySQL
 // use a single shared pool.
 type DB struct {
-	Driver string
-	Writer *sql.DB
-	Reader *sql.DB
+	Driver  string
+	Writer  *sql.DB
+	Reader  *sql.DB
+	Batcher *WriteBatcher
 }
 
 const (
@@ -57,7 +61,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 	)
 	switch driver {
 	case "sqlite":
-		d, err = openSQLite(ctx, opts.URL)
+		d, err = openSQLite(ctx, opts.URL, opts.BatchTx, opts.BatchMaxSize, opts.BatchMaxWait)
 	case "postgres":
 		d, err = openPostgres(ctx, opts.URL, opts.MaxConns)
 	case "mysql":
@@ -76,7 +80,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 	return d, nil
 }
 
-func openSQLite(ctx context.Context, rawURL string) (*DB, error) {
+func openSQLite(ctx context.Context, rawURL string, batchTx bool, batchMaxSize int, batchMaxWait time.Duration) (*DB, error) {
 	path, err := sqlitePath(rawURL)
 	if err != nil {
 		return nil, err
@@ -117,6 +121,7 @@ func openSQLite(ctx context.Context, rawURL string) (*DB, error) {
 		"PRAGMA foreign_keys = ON;",
 		"PRAGMA cache_size = -32000;",
 		"PRAGMA temp_store = MEMORY;",
+		"PRAGMA mmap_size = 1073741824;",
 	} {
 		if _, err := writer.ExecContext(ctx, pragma); err != nil {
 			_ = writer.Close()
@@ -137,7 +142,11 @@ func openSQLite(ctx context.Context, rawURL string) (*DB, error) {
 		return nil, fmt.Errorf("ping sqlite reader: %w", err)
 	}
 
-	return &DB{Driver: "sqlite", Writer: writer, Reader: reader}, nil
+	d := &DB{Driver: "sqlite", Writer: writer, Reader: reader}
+	if batchTx {
+		d.Batcher = NewWriteBatcher(writer, batchMaxSize, batchMaxWait)
+	}
+	return d, nil
 }
 
 func sqlitePath(rawURL string) (string, error) {
@@ -173,6 +182,7 @@ func sqliteDSN(path string, immediateTx bool) string {
 		"foreign_keys(ON)",
 		"cache_size(-32000)",
 		"temp_store(MEMORY)",
+		"mmap_size(1073741824)",
 	} {
 		q.Add("_pragma", p)
 	}
@@ -320,6 +330,9 @@ func (d *DB) TimeValue(t time.Time) any {
 func (d *DB) Close() error {
 	if d == nil {
 		return nil
+	}
+	if d.Batcher != nil {
+		d.Batcher.Close()
 	}
 	var firstErr error
 	if d.Writer != nil {

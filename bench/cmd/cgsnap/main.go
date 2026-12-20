@@ -19,24 +19,29 @@ type HostCPU struct {
 }
 
 type ContainerSnap struct {
-	Pod                 string           `json:"pod"`
-	Name                string           `json:"name"`
-	Cgroup              string           `json:"cgroup"`
-	CPUStat             map[string]int64 `json:"cpu_stat"`
-	MemoryCurrentBytes  int64            `json:"memory_current_bytes"`
-	MemoryPeakBytes     int64            `json:"memory_peak_bytes"`
+	Pod                string           `json:"pod"`
+	Name               string           `json:"name"`
+	Cgroup             string           `json:"cgroup"`
+	CPUStat            map[string]int64 `json:"cpu_stat"`
+	MemoryCurrentBytes int64            `json:"memory_current_bytes"`
+	MemoryPeakBytes    int64            `json:"memory_peak_bytes"`
+	MemoryAnonBytes    int64            `json:"memory_anon_bytes"`
+	MemoryFileBytes    int64            `json:"memory_file_bytes"`
 }
 
 type Snapshot struct {
-	TimestampNs int64          `json:"timestamp_ns"`
-	HostCPU     HostCPU        `json:"host_cpu"`
-	Container   *ContainerSnap `json:"container"`
+	TimestampNs int64                     `json:"timestamp_ns"`
+	HostCPU     HostCPU                   `json:"host_cpu"`
+	Container   *ContainerSnap            `json:"container,omitempty"`
+	Pod         *ContainerSnap            `json:"pod,omitempty"`
+	Containers  map[string]*ContainerSnap `json:"containers,omitempty"`
 }
 
 func main() {
 	ns := flag.String("ns", "manybench", "Kubernetes namespace")
 	selector := flag.String("selector", "app=manybench-api", "Pod label selector")
-	container := flag.String("container", "", "Optional container name")
+	container := flag.String("container", "", "Optional single container name (if empty with -all, captures all containers + pod)")
+	all := flag.Bool("all", false, "Capture pod-level cgroup and all running containers (including native sidecars)")
 	kubectl := flag.String("kubectl", "k3s kubectl", "kubectl command")
 	flag.Parse()
 
@@ -49,11 +54,18 @@ func main() {
 	args := append(parts[1:], "-n", *ns, "get", "pods", "-l", *selector, "--field-selector=status.phase=Running", "-o", "json")
 	out, err := exec.Command(parts[0], args...).Output()
 	if err == nil {
-		snap.Container = findContainer(out, *container)
+		if *all {
+			snap.Pod, snap.Containers = findPodAndContainers(out)
+			if c, ok := snap.Containers["api"]; ok {
+				snap.Container = c
+			}
+		} else {
+			snap.Container = findContainer(out, *container)
+		}
 	}
 
 	enc := json.NewEncoder(os.Stdout)
-	enc.Encode(snap)
+	_ = enc.Encode(snap)
 }
 
 func readProcStat() HostCPU {
@@ -78,70 +90,132 @@ func readProcStat() HostCPU {
 	return HostCPU{}
 }
 
-func findContainer(podJSON []byte, wantName string) *ContainerSnap {
-	var list struct {
-		Items []struct {
-			Metadata struct {
-				Name string `json:"name"`
-				UID  string `json:"uid"`
-			} `json:"metadata"`
-			Status struct {
-				ContainerStatuses []struct {
-					Name        string `json:"name"`
-					ContainerID string `json:"containerID"`
-				} `json:"containerStatuses"`
-			} `json:"status"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(podJSON, &list); err != nil || len(list.Items) == 0 {
-		return nil
-	}
-	pod := list.Items[0]
-	podUID := strings.ReplaceAll(pod.Metadata.UID, "-", "_")
-	var cid, cname string
-	for _, st := range pod.Status.ContainerStatuses {
-		if wantName != "" && st.Name != wantName {
-			continue
-		}
-		if idx := strings.Index(st.ContainerID, "://"); idx >= 0 {
-			cid = st.ContainerID[idx+3:]
-			cname = st.Name
-			break
-		}
-	}
-	if cid == "" {
-		return nil
-	}
+type podList struct {
+	Items []struct {
+		Metadata struct {
+			Name string `json:"name"`
+			UID  string `json:"uid"`
+		} `json:"metadata"`
+		Status struct {
+			ContainerStatuses     []containerStatus `json:"containerStatuses"`
+			InitContainerStatuses []containerStatus `json:"initContainerStatuses"`
+		} `json:"status"`
+	} `json:"items"`
+}
 
+type containerStatus struct {
+	Name        string `json:"name"`
+	ContainerID string `json:"containerID"`
+	Started     *bool  `json:"started,omitempty"`
+	Ready       bool   `json:"ready"`
+}
+
+func findPodCgroupDir(podUID string) string {
+	patterns := []string{
+		fmt.Sprintf("/sys/fs/cgroup/kubepods.slice/*/kubepods-*-pod%s.slice", podUID),
+		fmt.Sprintf("/sys/fs/cgroup/kubepods.slice/kubepods-*-pod%s.slice", podUID),
+		fmt.Sprintf("/sys/fs/cgroup/kubepods.slice/*pod%s*", podUID),
+	}
+	for _, pat := range patterns {
+		matches, _ := filepath.Glob(pat)
+		for _, m := range matches {
+			if st, err := os.Stat(filepath.Join(m, "cpu.stat")); err == nil && !st.IsDir() {
+				return m
+			}
+		}
+	}
+	return ""
+}
+
+func findContainerCgroupDir(podUID, cid string) string {
 	patterns := []string{
 		fmt.Sprintf("/sys/fs/cgroup/kubepods.slice/*/kubepods-*-pod%s.slice/*%s*", podUID, cid),
 		fmt.Sprintf("/sys/fs/cgroup/kubepods.slice/kubepods-*-pod%s.slice/*%s*", podUID, cid),
 		fmt.Sprintf("/sys/fs/cgroup/kubepods.slice/*/*%s*", cid),
 	}
-	var cgDir string
 	for _, pat := range patterns {
 		matches, _ := filepath.Glob(pat)
 		for _, m := range matches {
 			if st, err := os.Stat(filepath.Join(m, "cpu.stat")); err == nil && !st.IsDir() {
-				cgDir = m
-				break
+				return m
 			}
 		}
-		if cgDir != "" {
-			break
-		}
 	}
+	return ""
+}
+
+func readCgroupSnap(podName, name, cgDir string) *ContainerSnap {
 	if cgDir == "" {
 		return nil
 	}
+	memStat := parseKV(filepath.Join(cgDir, "memory.stat"))
 	return &ContainerSnap{
-		Pod:                pod.Metadata.Name,
-		Name:               cname,
+		Pod:                podName,
+		Name:               name,
 		Cgroup:             cgDir,
 		CPUStat:            parseKV(filepath.Join(cgDir, "cpu.stat")),
 		MemoryCurrentBytes: readInt(filepath.Join(cgDir, "memory.current")),
 		MemoryPeakBytes:    readInt(filepath.Join(cgDir, "memory.peak")),
+		MemoryAnonBytes:    memStat["anon"],
+		MemoryFileBytes:    memStat["file"],
 	}
+}
+
+func findPodAndContainers(podJSON []byte) (*ContainerSnap, map[string]*ContainerSnap) {
+	var list podList
+	if err := json.Unmarshal(podJSON, &list); err != nil || len(list.Items) == 0 {
+		return nil, nil
+	}
+	pod := list.Items[0]
+	podUID := strings.ReplaceAll(pod.Metadata.UID, "-", "_")
+
+	podSnap := readCgroupSnap(pod.Metadata.Name, "pod", findPodCgroupDir(podUID))
+	containers := make(map[string]*ContainerSnap)
+
+	allStatuses := make([]containerStatus, 0, len(pod.Status.ContainerStatuses)+len(pod.Status.InitContainerStatuses))
+	allStatuses = append(allStatuses, pod.Status.ContainerStatuses...)
+	for _, st := range pod.Status.InitContainerStatuses {
+		// Include native sidecar initContainers that are currently running.
+		if st.Ready || (st.Started != nil && *st.Started) {
+			allStatuses = append(allStatuses, st)
+		}
+	}
+
+	for _, st := range allStatuses {
+		idx := strings.Index(st.ContainerID, "://")
+		if idx < 0 {
+			continue
+		}
+		cid := st.ContainerID[idx+3:]
+		if cgDir := findContainerCgroupDir(podUID, cid); cgDir != "" {
+			containers[st.Name] = readCgroupSnap(pod.Metadata.Name, st.Name, cgDir)
+		}
+	}
+	return podSnap, containers
+}
+
+func findContainer(podJSON []byte, wantName string) *ContainerSnap {
+	var list podList
+	if err := json.Unmarshal(podJSON, &list); err != nil || len(list.Items) == 0 {
+		return nil
+	}
+	pod := list.Items[0]
+	podUID := strings.ReplaceAll(pod.Metadata.UID, "-", "_")
+	allStatuses := append([]containerStatus{}, pod.Status.ContainerStatuses...)
+	allStatuses = append(allStatuses, pod.Status.InitContainerStatuses...)
+
+	for _, st := range allStatuses {
+		if wantName != "" && st.Name != wantName {
+			continue
+		}
+		if idx := strings.Index(st.ContainerID, "://"); idx >= 0 {
+			cid := st.ContainerID[idx+3:]
+			if cgDir := findContainerCgroupDir(podUID, cid); cgDir != "" {
+				return readCgroupSnap(pod.Metadata.Name, st.Name, cgDir)
+			}
+		}
+	}
+	return nil
 }
 
 func parseKV(path string) map[string]int64 {

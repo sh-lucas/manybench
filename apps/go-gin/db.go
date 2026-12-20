@@ -99,6 +99,7 @@ func openSQLite(rawURL string) (*sql.DB, *sql.DB, error) {
 		"_pragma=foreign_keys(ON)",
 		"_pragma=cache_size(-32000)",
 		"_pragma=temp_store(MEMORY)",
+		"_pragma=mmap_size(1073741824)",
 	}
 	dsn := "file:" + path + "?" + strings.Join(pragmas, "&")
 
@@ -127,6 +128,7 @@ func openSQLite(rawURL string) (*sql.DB, *sql.DB, error) {
 		"PRAGMA foreign_keys = ON;",
 		"PRAGMA cache_size = -32000;",
 		"PRAGMA temp_store = MEMORY;",
+		"PRAGMA mmap_size = 1073741824;",
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

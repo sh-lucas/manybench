@@ -61,6 +61,49 @@ func (s *Server) insertOrder(
 	return id, err
 }
 
+var (
+	errProductNotFound   = errors.New("product not found")
+	errInsufficientStock = errors.New("insufficient stock")
+)
+
+func (s *Server) createOrderInTx(ctx context.Context, tx *sql.Tx, in OrderInput) (Order, error) {
+	priceCents, stock, err := s.lockProduct(ctx, tx, in.ProductID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Order{}, errProductNotFound
+	}
+	if err != nil {
+		return Order{}, fmt.Errorf("failed to lock product: %w", err)
+	}
+	if stock < in.Quantity {
+		return Order{}, errInsufficientStock
+	}
+	if err := s.decrementStock(ctx, tx, in.ProductID, in.Quantity); err != nil {
+		return Order{}, fmt.Errorf("failed to decrement stock: %w", err)
+	}
+
+	now := time.Now().UTC()
+	totalCents := priceCents * in.Quantity
+	orderID, err := s.insertOrder(
+		ctx, tx,
+		in.UserID, in.ProductID, in.Quantity, totalCents,
+		"confirmed", in.Notes, now,
+	)
+	if err != nil {
+		return Order{}, fmt.Errorf("failed to insert order: %w", err)
+	}
+
+	return Order{
+		ID:         orderID,
+		UserID:     in.UserID,
+		ProductID:  in.ProductID,
+		Quantity:   in.Quantity,
+		TotalCents: totalCents,
+		Status:     "confirmed",
+		Notes:      in.Notes,
+		CreatedAt:  s.responseTime(now),
+	}, nil
+}
+
 func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request) {
 	var in OrderInput
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -72,68 +115,45 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tx, err := s.db.BeginWrite(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to begin transaction")
-		return
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
+	var (
+		order Order
+		err   error
+	)
+	if s.db.Batcher != nil {
+		err = s.db.Batcher.Do(r.Context(), func(tx *sql.Tx) error {
+			var opErr error
+			order, opErr = s.createOrderInTx(r.Context(), tx, in)
+			return opErr
+		})
+	} else {
+		var tx *sql.Tx
+		tx, err = s.db.BeginWrite(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to begin transaction")
+			return
 		}
-	}()
+		order, err = s.createOrderInTx(r.Context(), tx, in)
+		if err != nil {
+			_ = tx.Rollback()
+		} else if commitErr := tx.Commit(); commitErr != nil {
+			err = commitErr
+		}
+	}
 
-	priceCents, stock, err := s.lockProduct(r.Context(), tx, in.ProductID)
-	if errors.Is(err, sql.ErrNoRows) {
-		_ = tx.Rollback()
+	if errors.Is(err, errProductNotFound) {
 		writeError(w, http.StatusNotFound, "product not found")
 		return
 	}
-	if err != nil {
-		_ = tx.Rollback()
-		writeError(w, http.StatusInternalServerError, "failed to lock product")
-		return
-	}
-	if stock < in.Quantity {
-		_ = tx.Rollback()
+	if errors.Is(err, errInsufficientStock) {
 		writeError(w, http.StatusConflict, "insufficient stock")
 		return
 	}
-	if err := s.decrementStock(r.Context(), tx, in.ProductID, in.Quantity); err != nil {
-		_ = tx.Rollback()
-		writeError(w, http.StatusInternalServerError, "failed to decrement stock")
-		return
-	}
-
-	now := time.Now().UTC()
-	totalCents := priceCents * in.Quantity
-	orderID, err := s.insertOrder(
-		r.Context(), tx,
-		in.UserID, in.ProductID, in.Quantity, totalCents,
-		"confirmed", in.Notes, now,
-	)
 	if err != nil {
-		_ = tx.Rollback()
-		writeError(w, http.StatusInternalServerError, "failed to insert order")
+		writeError(w, http.StatusInternalServerError, "failed to create order")
 		return
 	}
-	if err := tx.Commit(); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to commit transaction")
-		return
-	}
-	committed = true
 
-	writeJSON(w, http.StatusCreated, Order{
-		ID:         orderID,
-		UserID:     in.UserID,
-		ProductID:  in.ProductID,
-		Quantity:   in.Quantity,
-		TotalCents: totalCents,
-		Status:     "confirmed",
-		Notes:      in.Notes,
-		CreatedAt:  s.responseTime(now),
-	})
+	writeJSON(w, http.StatusCreated, order)
 }
 
 type mockIOResponse struct {

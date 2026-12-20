@@ -36,6 +36,9 @@ pub struct Config {
     pub upload_dir: String,
     pub mock_io_url: String,
     pub db_max_conns: u32,
+    pub sqlite_batch_tx: bool,
+    pub sqlite_batch_max_size: usize,
+    pub sqlite_batch_max_wait_us: u64,
 }
 
 impl Config {
@@ -60,6 +63,20 @@ impl Config {
             .map_err(|e| format!("invalid DB_MAX_CONNS: {e}"))?
             .max(1);
 
+        let sqlite_batch_tx = env::var("SQLITE_BATCH_TX")
+            .map(|v| v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        let sqlite_batch_max_size = env::var("SQLITE_BATCH_MAX_SIZE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(32);
+        let sqlite_batch_max_wait_us = env::var("SQLITE_BATCH_MAX_WAIT_US")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(1000);
+
         Ok(Self {
             port,
             db_driver,
@@ -67,6 +84,9 @@ impl Config {
             upload_dir,
             mock_io_url,
             db_max_conns,
+            sqlite_batch_tx,
+            sqlite_batch_max_size,
+            sqlite_batch_max_wait_us,
         })
     }
 }

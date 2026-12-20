@@ -1,3 +1,4 @@
+mod batcher;
 mod config;
 mod db;
 mod features;
@@ -133,6 +134,9 @@ mod tests {
             upload_dir: upload_dir.to_string_lossy().to_string(),
             mock_io_url,
             db_max_conns: 8,
+            sqlite_batch_tx: false,
+            sqlite_batch_max_size: 32,
+            sqlite_batch_max_wait_us: 1000,
         };
 
         let db = DbPool::connect(&config).await.unwrap();
@@ -426,6 +430,101 @@ mod tests {
         );
         let io_order: serde_json::Value = resp.json().await.unwrap();
         assert_eq!(io_order["notes"], "auth:AUTH-TEST-123");
+
+        let _ = std::fs::remove_dir_all(tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn sqlite_batch_tx_per_request_isolation() {
+        let tmp_dir =
+            std::env::temp_dir().join(format!("rust-poem-batch-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let db_path = tmp_dir.join("batch.db");
+
+        let config = Config {
+            port: 0,
+            db_driver: DbDriver::Sqlite,
+            database_url: format!("sqlite://{}", db_path.display()),
+            upload_dir: tmp_dir.join("uploads").to_string_lossy().to_string(),
+            mock_io_url: "http://127.0.0.1:1/unused".to_string(),
+            db_max_conns: 8,
+            sqlite_batch_tx: true,
+            sqlite_batch_max_size: 16,
+            sqlite_batch_max_wait_us: 10_000,
+        };
+
+        let db = DbPool::connect(&config).await.unwrap();
+        db.migrate().await.unwrap();
+
+        if let DbPool::Sqlite { ref write, .. } = db {
+            sqlx::query("INSERT INTO categories (id, slug, name, description, created_at) VALUES (1, 'electronics', 'Electronics', 'desc', '2026-01-01T00:00:00Z')")
+                .execute(write)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO users (id, email, name, region, tier, created_at) VALUES (1, 'u@example.com', 'User', 'us-east', 'pro', '2026-01-01T00:00:00Z')")
+                .execute(write)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO products (id, category_id, sku, name, description, price_cents, stock, status, created_at) VALUES (1, 1, 'SKU-1', 'Item 1', 'desc', 1000, 3, 'active', '2026-01-01T00:00:00Z')")
+                .execute(write)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO products (id, category_id, sku, name, description, price_cents, stock, status, created_at) VALUES (2, 1, 'SKU-2', 'Item 2', 'desc', 2000, 100, 'active', '2026-01-01T00:00:00Z')")
+                .execute(write)
+                .await
+                .unwrap();
+        }
+
+        let http = build_http_client().unwrap();
+        let base = spawn_http(build_app(AppState {
+            db: db.clone(),
+            config,
+            http,
+        }))
+        .await;
+        let cli = reqwest::Client::new();
+
+        let specs = [1, 1, 999, 1, 2, 1, 999, 2, 1, 2];
+        let mut handles = Vec::new();
+        for pid in specs {
+            let cli = cli.clone();
+            let base = base.clone();
+            handles.push(tokio::spawn(async move {
+                let resp = cli
+                    .post(format!("{base}/api/orders"))
+                    .json(&serde_json::json!({
+                        "user_id": 1,
+                        "product_id": pid,
+                        "quantity": 1,
+                        "notes": "batch"
+                    }))
+                    .send()
+                    .await
+                    .unwrap();
+                resp.status()
+            }));
+        }
+
+        let mut ok = 0;
+        let mut conflict = 0;
+        let mut not_found = 0;
+        for h in handles {
+            match h.await.unwrap() {
+                StatusCode::CREATED => ok += 1,
+                StatusCode::CONFLICT => conflict += 1,
+                StatusCode::NOT_FOUND => not_found += 1,
+                other => panic!("unexpected status {other}"),
+            }
+        }
+        assert_eq!((ok, conflict, not_found), (6, 2, 2));
+
+        let resp = cli.get(format!("{base}/api/products/1")).send().await.unwrap();
+        let p1: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(p1["stock"], 0);
+
+        let resp = cli.get(format!("{base}/api/products/2")).send().await.unwrap();
+        let p2: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(p2["stock"], 97);
 
         let _ = std::fs::remove_dir_all(tmp_dir);
     }

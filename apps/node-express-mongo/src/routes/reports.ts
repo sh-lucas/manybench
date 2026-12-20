@@ -49,7 +49,6 @@ export function reportsRouter(db: MongoDb): Router {
         },
       },
       { $unwind: '$user' },
-      { $match: { 'user.region': region } },
       {
         $lookup: {
           from: 'products',
@@ -68,7 +67,6 @@ export function reportsRouter(db: MongoDb): Router {
         },
       },
       { $unwind: '$category' },
-      { $match: { 'category.slug': categorySlug } },
       {
         $project: {
           _id: 0,

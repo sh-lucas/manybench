@@ -1036,142 +1036,14 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function generatePresentationHTML() {
-    const mkRank = (sc, inc1k = false) => {
-      let rows = RUNS.filter((r) => r.net === "loopback" && r.scenario === sc);
-      if (!inc1k) rows = rows.filter((r) => r.cpu_limit === "500m");
-      rows = rows.filter((r) => !(r.stack === "java-spring" && !r.warm && RUNS.some((w) => w.stack === "java-spring" && w.db === r.db && w.warm && w.scenario === sc)));
-      rows.sort((a, b) => b.rps - a.rps);
-      return buildHorizontalDualAxisSVG({
-        items: rows.map((r) => ({
-          label: shortConfigName(r), v1: r.rps, v1Display: r.total_reqs === 0 ? "0 (timeout)" : METRIC_META.rps.fmt(r.rps),
-          v2: r.total_cpu_us_per_req, color: DB_MAP[r.db]?.color || "#5b9cf6",
-          flagText: r.flags.includes("no_acid_tx") ? "(sem ACID)" : r.flags.includes("fts_state_drift") ? "(drift)" : "", ttHtml: "",
-        })),
-        m1Label: `${SCENARIO_MAP[sc].short} (RPS)`, m1Fmt: METRIC_META.rps.fmt,
-        m2Label: "CPU (µs/req)", m2Fmt: fmtCpuUs, width: 880, rowHeight: 26,
-      }).svg;
-    };
-
-    const mkSqPg = (sc) => {
-      const series = [
-        { name: "SQLite 500m", color: "#5b9cf6", suffix: "_sqlite_loopback_500m" },
-        { name: "SQLite 1000m", color: "#2d6cdf", suffix: "_sqlite_loopback_1000m" },
-        { name: "Postgres 500m+500m", color: "#34c78e", suffix: "_postgres_loopback_500m" },
-      ];
-      return buildGroupedDualAxisSVG({
-        groups: ["rust-poem", "go-stdlib", "node-express"].map((s) => ({
-          label: STACK_MAP[s].short, sublabel: "",
-          bars: series.map((sr) => {
-            const r = findRun(`${s}${sr.suffix}`, sc);
-            return { series: sr.name, value: r?.rps || 0, display: METRIC_META.rps.fmt(r?.rps || 0), color: sr.color, v2: r?.total_cpu_us_per_req ?? null, ttHtml: "" };
-          }),
-        })),
-        seriesLegend: series, y1Label: `RPS (${SCENARIO_MAP[sc].short})`, y1Fmt: METRIC_META.rps.fmt,
-        y2Label: "CPU (µs/req)", y2Fmt: fmtCpuUs, width: 880, height: 255,
-      }).svg;
-    };
-
-    const javaSvg = buildGroupedDualAxisSVG({
-      groups: ["crud_read", "crud_write", "tx_orders", "io_in_tx", "fts_search", "join_report"].map((sc) => {
-        const rc = findRun("java-spring_postgres_loopback_500m", sc);
-        const rw = findRun("java-spring_postgres_loopback_500m_warm", sc);
-        return {
-          label: SCENARIO_MAP[sc].short, sublabel: `${fmtNum(rw.rps / rc.rps, 2)}×`,
-          bars: [
-            { series: "Fria", value: rc.rps, display: fmtNum(rc.rps, 0), color: "#647084", ttHtml: "" },
-            { series: "Warm", value: rw.rps, display: fmtNum(rw.rps, 0), color: "#e5b83b", ttHtml: "" },
-          ],
-        };
-      }),
-      seriesLegend: [{ name: "JVM fria", color: "#647084" }, { name: "JVM aquecida", color: "#e5b83b" }],
-      y1Label: "RPS (Java + PG)", y1Fmt: METRIC_META.rps.fmt, width: 880, height: 250,
-    }).svg;
-
-    const netSvg = buildGroupedDualAxisSVG({
-      groups: [["rust-poem_sqlite", "Rust SQLite"], ["go-stdlib_sqlite", "Go SQLite"], ["node-express_sqlite", "Express SQLite"], ["go-stdlib_postgres", "Go PG"]].map(([k, lbl]) => ({
-        label: lbl, sublabel: "",
-        bars: [{ id: "loopback", name: "Loopback", color: "#5b9cf6" }, { id: "tailscale", name: "Tailscale (~23ms)", color: "#34c78e" }, { id: "wan-cf", name: "WAN (~166ms)", color: "#e5a03b" }]
-          .map((n) => { const r = findRun(`${k}_${n.id}_500m`, "crud_read"); return r ? { series: n.name, value: r.rps, display: fmtNum(r.rps, 0), color: n.color, v2: r.api_cores, ttHtml: "" } : null; })
-          .filter(Boolean),
-      })),
-      seriesLegend: [{ name: "Loopback", color: "#5b9cf6" }, { name: "Tailscale (~23ms)", color: "#34c78e" }, { name: "WAN (~166ms)", color: "#e5a03b" }],
-      y1Label: "RPS (crud_read)", y1Fmt: METRIC_META.rps.fmt, y2Label: "API cores", y2Fmt: (v) => fmtNum(v, 2), width: 880, height: 255,
-    }).svg;
-
-    const tlsSvg = buildGroupedDualAxisSVG({
-      groups: ["crud_read", "crud_write", "tx_orders", "join_report", "csv_export"].map((sc) => {
-        const rp = findRun("go-stdlib_postgres_loopback_500m", sc), rt = findRun("go-stdlib_postgres-tls_loopback_500m", sc);
-        return {
-          label: SCENARIO_MAP[sc].short, sublabel: `${fmtNum(((rt.rps - rp.rps) / rp.rps) * 100, 1)}%`,
-          bars: [
-            { series: "Plain", value: rp.rps, display: fmtNum(rp.rps, rp.rps >= 100 ? 0 : 1), color: "#34c78e", ttHtml: "" },
-            { series: "TLS", value: rt.rps, display: fmtNum(rt.rps, rt.rps >= 100 ? 0 : 1), color: "#45b3e8", v2: ((rt.total_cpu_us_per_req - rp.total_cpu_us_per_req) / rp.total_cpu_us_per_req) * 100, ttHtml: "" },
-          ],
-        };
-      }),
-      seriesLegend: [{ name: "Plain", color: "#34c78e" }, { name: "TLS (require)", color: "#45b3e8" }],
-      y1Label: "RPS (Go + PG)", y1Fmt: METRIC_META.rps.fmt, y2Label: "Delta CPU (%)", y2Fmt: (v) => `+${fmtNum(v, 0)}%`, width: 880, height: 250,
-    }).svg;
-
-    const block = (t, svg, note) => `<div class="p-block"><h3>${escHtml(t)}</h3><div class="p-frame">${svg}</div><p class="p-note">${note}</p></div>`;
-
-    return `<!DOCTYPE html>
-<html lang="pt-BR"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>ManyBench: Apresentação</title>
-<style>
-  :root{--bg:#0b0c0e;--surface:#111317;--border:#1e2128;--border-strong:#2c313c;--text:#ecedf0;--text-muted:#9096a4;--text-faint:#5c6371;--accent:#5b9cf6;--axis2:#e879a9;--ok:#34c78e;--warn:#e5a03b;--danger:#f06e6e;--font-sans:"Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--font-mono:"Geist Mono",ui-monospace,Menlo,monospace}
-  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font-sans);font-size:13.5px;line-height:1.55}
-  .wrap{max-width:940px;margin:0 auto;padding:28px 24px 64px}.top{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--border);padding-bottom:14px;margin-bottom:24px;gap:12px;flex-wrap:wrap}
-  .top h1{margin:0;font-size:20px}.top span{font-family:var(--font-mono);font-size:12px;color:var(--text-faint)}
-  .pbtn{background:var(--text);color:var(--bg);border:none;border-radius:5px;padding:6px 12px;font-weight:500;font-size:12.5px;cursor:pointer}
-  h2{font-size:17px;margin:34px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--border)}h3{font-size:13.5px;margin:0 0 8px}
-  code{font-family:var(--font-mono);font-size:.88em}.stat-strip{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--border);border-bottom:1px solid var(--border);margin-bottom:20px}
-  .stat-cell{padding:12px 14px 12px 0;border-right:1px solid var(--border)}.stat-cell:not(:first-child){padding-left:14px}.stat-cell:last-child{border-right:none}
-  .stat-label,.stat-sub{font-size:11.5px;color:var(--text-faint)}.stat-val{font-family:var(--font-mono);font-size:18px;font-weight:500}
-  .takeaways{list-style:none;margin:0;padding:0}.takeaways li{padding:8px 0;border-bottom:1px solid var(--border);color:var(--text-muted)}.takeaways strong{color:var(--text);font-weight:500}
-  .kv-row{display:flex;justify-content:space-between;gap:16px;padding:6px 0;border-bottom:1px solid var(--border);font-size:12.5px}.kv-row dt{color:var(--text-faint)}.kv-row dd{margin:0;color:var(--text-muted)}
-  table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:8px}th,td{text-align:left;padding:7px 10px 7px 0;border-bottom:1px solid var(--border);white-space:nowrap}th{color:var(--text-faint);font-size:11px;font-weight:500}td{color:var(--text-muted)}td strong{color:var(--text);font-weight:500}.num{text-align:right;font-family:var(--font-mono)}.mono{font-family:var(--font-mono);font-size:11.5px}.cell-dim{color:var(--text-faint)}
-  .p-block{margin-bottom:28px;break-inside:avoid}.p-frame{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:12px}.p-frame svg{width:100%;height:auto;display:block}.p-note{margin:7px 0 0;color:var(--text-muted);font-size:12.5px}.warn-line{display:block;color:var(--warn);margin-top:3px}
-  .compare-row{display:grid;grid-template-columns:190px 1fr 1fr;gap:18px;padding:12px 0;border-bottom:1px solid var(--border);break-inside:avoid}.compare-name{display:flex;align-items:center;gap:7px;font-weight:500}.compare-sub{font-family:var(--font-mono);font-size:11px;color:var(--text-faint);margin-top:3px}.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
-  .compare-col ul{margin:0;padding:0;list-style:none;font-size:12.5px;color:var(--text-muted);display:grid;gap:3px}.compare-col.pros li::before{content:"+ ";color:var(--ok);font-family:var(--font-mono)}.compare-col.cons li::before{content:"- ";color:var(--warn);font-family:var(--font-mono)}
-  .caveat-row{display:grid;grid-template-columns:56px 1fr;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);break-inside:avoid}.sev{font-family:var(--font-mono);font-size:10.5px;text-transform:uppercase}.sev-alta{color:var(--danger)}.sev-media{color:var(--warn)}.sev-baixa{color:var(--accent)}
-  .caveat-title{font-weight:500;margin-right:8px}.caveat-scope{font-family:var(--font-mono);font-size:11px;color:var(--text-faint)}.caveat-text{margin:3px 0 0;font-size:12.5px;color:var(--text-muted)}.caveat-fix{color:var(--text-faint)}
-  .svg-grid{stroke:var(--border);stroke-width:1}.svg-axis-line{stroke:var(--border-strong);stroke-width:1}.svg-tick{fill:var(--text-faint);font-size:10px;font-family:var(--font-mono)}.svg-label{fill:var(--text-muted);font-size:11px}.svg-sublabel{fill:var(--text-faint);font-size:9.5px;font-family:var(--font-mono)}
-  @media print{:root{--bg:#fff;--surface:#f8f9fb;--border:#dde1e8;--border-strong:#b8c0ce;--text:#111318;--text-muted:#4a5160;--text-faint:#717886;--axis2:#c82d70}.pbtn{display:none}body{font-size:11.5px}}
-</style></head><body><div class="wrap">
-  <div class="top"><div><h1>ManyBench</h1><span>28 configs · 213 execuções · ARM64 K3s · 0.5 vCPU</span></div><button class="pbtn" onclick="window.print()">Imprimir / PDF</button></div>
-  <div class="stat-strip">${document.getElementById("stat-strip").innerHTML}</div>
-  <ul class="takeaways">${document.getElementById("headline-findings").innerHTML}</ul>
-  <h2>Ambiente e cenários</h2>
-  <dl>${document.getElementById("env-specs").innerHTML}</dl>
-  ${document.getElementById("scenarios-table").outerHTML}
-  ${document.getElementById("coverage-table").outerHTML}
-  <h2>Resultados e gráficos</h2>
-  ${block("Leitura simples (crud_read, loopback)", mkRank("crud_read", true), C1_NOTES.crud_read)}
-  ${block("Relatório 4 tabelas (join_report, loopback)", mkRank("join_report", true), C1_NOTES.join_report)}
-  ${block("HTTP na transação (io_in_tx, 25 ms)", mkRank("io_in_tx", false), C1_NOTES.io_in_tx)}
-  ${block("SQLite 500m / 1000m vs PostgreSQL 17 (crud_read)", mkSqPg("crud_read"), C2_NOTES.crud_read)}
-  ${block("SQLite 500m / 1000m vs PostgreSQL 17 (join_report)", mkSqPg("join_report"), C2_NOTES.join_report)}
-  ${block("Java 25 + Spring Boot 4: JVM fria vs aquecida (Postgres)", javaSvg, "Salto de 5,36× em leitura e 4,31× em escrita após o C2 JIT aquecer.")}
-  ${block("Rede real: Loopback, Tailscale (~23 ms) e WAN (~166 ms)", netSvg, "Em 23 ms de RTT, o RPS nivela entre Rust, Go e Express, mas Rust gasta 40% menos CPU.")}
-  ${block("PostgreSQL 17: Plain vs TLS (sslmode=require)", tlsSvg, "AES-GCM custou -12,8% em leitura e -20% em transações; apenas -4% a -5% em join e CSV.")}
-  <h2>Resumo técnico (Loopback 500m)</h2>
-  ${document.getElementById("summary-winners-table").outerHTML}
-  <h2>Pontos fortes e fracos</h2>
-  <h3>Bancos de dados</h3>${document.getElementById("db-list").innerHTML}
-  <h3 style="margin-top:20px">Stacks e frameworks</h3>${document.getElementById("stack-list").innerHTML}
-  <h2>Ressalvas e pontos para retestar</h2>
-  ${document.getElementById("caveats-list").innerHTML}
-</div></body></html>`;
-  }
-
-  // ---------- Tabs & Boot ----------
+  // ---------- Tabs, Print & Boot ----------
   function initTabs() {
     const btns = Array.from(document.querySelectorAll(".tab-btn"));
     const ind = document.querySelector(".tab-indicator");
+    let currentTab = "apresentacao";
     const place = (b) => { if (!ind || !b) return; ind.style.width = b.offsetWidth + "px"; ind.style.transform = `translateX(${b.offsetLeft}px)`; };
     const activate = (id) => {
+      currentTab = id;
       btns.forEach((b) => {
         const on = b.getAttribute("data-tab") === id;
         b.classList.toggle("active", on);
@@ -1185,22 +1057,46 @@
     btns.forEach((b) => b.addEventListener("click", () => activate(b.getAttribute("data-tab"))));
     window.addEventListener("resize", () => place(document.querySelector(".tab-btn.active")));
     requestAnimationFrame(() => place(document.querySelector(".tab-btn.active")));
+    return { activate, getActive: () => currentTab };
+  }
+
+  function renderPresentationCharts() {
+    renderChart1();
+    renderChart2();
+    renderChart3();
+    renderChart4();
+    renderChart5();
+    renderChart6();
+    renderChart7();
+  }
+
+  function printPresentation(tabs) {
+    hideTooltip();
+    const prevTab = tabs.getActive();
+    if (prevTab !== "apresentacao") {
+      tabs.activate("apresentacao");
+      window.addEventListener("afterprint", () => tabs.activate(prevTab), { once: true });
+    }
+    renderPresentationCharts();
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.print();
+      });
+    });
   }
 
   function init() {
-    initTabs();
+    const tabs = initTabs();
     renderStaticSections();
 
     makePills("c1-scenarios", SCENARIOS.map((s) => ({ id: s.id, label: s.short })), st.c1Scenario, (id) => { st.c1Scenario = id; renderChart1(); });
     ["c1-axis2", "c1-include-1000m", "c1-include-cold"].forEach((id) => document.getElementById(id).addEventListener("change", renderChart1));
-    renderChart1();
 
     makePills("c2-scenarios", [
       { id: "crud_read", label: "CRUD Read" }, { id: "crud_write", label: "CRUD Write" }, { id: "join_report", label: "Join 4x" },
       { id: "fts_search", label: "FTS Search" }, { id: "tx_orders", label: "TX Orders" }, { id: "csv_export", label: "CSV 50k" }, { id: "io_in_tx", label: "I/O in TX" },
     ], st.c2Scenario, (id) => { st.c2Scenario = id; renderChart2(); });
     document.getElementById("c2-axis2").addEventListener("change", renderChart2);
-    renderChart2();
 
     document.querySelectorAll("#c3-mode .seg-btn").forEach((b) => b.addEventListener("click", () => {
       document.querySelectorAll("#c3-mode .seg-btn").forEach((x) => x.classList.remove("active"));
@@ -1210,7 +1106,6 @@
     }));
     makePills("c3-scenarios", SCENARIOS.map((s) => ({ id: s.id, label: s.short })), st.c3Scenario, (id) => { st.c3Scenario = id; renderChart3(); });
     document.getElementById("c3-axis2").addEventListener("change", renderChart3);
-    renderChart3();
 
     document.querySelectorAll("#c4-pair .seg-btn").forEach((b) => b.addEventListener("click", () => {
       document.querySelectorAll("#c4-pair .seg-btn").forEach((x) => x.classList.remove("active"));
@@ -1218,7 +1113,6 @@
       st.c4Pair = b.getAttribute("data-pair");
       renderChart4();
     }));
-    renderChart4();
 
     document.querySelectorAll("#c5-db .seg-btn").forEach((b) => b.addEventListener("click", () => {
       document.querySelectorAll("#c5-db .seg-btn").forEach((x) => x.classList.remove("active"));
@@ -1226,21 +1120,19 @@
       st.c5Db = b.getAttribute("data-db");
       renderChart5();
     }));
-    renderChart5();
 
     document.getElementById("c6-scenario").addEventListener("change", renderChart6);
     document.getElementById("c6-axis2").addEventListener("change", renderChart6);
-    renderChart6();
-
     document.getElementById("c7-axis2").addEventListener("change", renderChart7);
-    renderChart7();
+
+    renderPresentationCharts();
 
     initExplorer();
     initDataTab();
     document.getElementById("tab-data-count").textContent = String(RUNS.length);
 
     document.getElementById("btn-download-data").addEventListener("click", () => downloadBlob(JSON.stringify(DATA, null, 2), "manybench-dados.json", "application/json;charset=utf-8"));
-    document.getElementById("btn-download-presentation").addEventListener("click", () => downloadBlob(generatePresentationHTML(), "manybench-apresentacao.html", "text/html;charset=utf-8"));
+    document.getElementById("btn-download-presentation").addEventListener("click", () => printPresentation(tabs));
   }
 
   document.addEventListener("DOMContentLoaded", init);

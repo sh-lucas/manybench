@@ -45,6 +45,24 @@ function rowToCsv(row: ExportRow): string {
     .join(',') + '\n';
 }
 
+const EXPORT_SQL = `SELECT
+  o.id AS order_id,
+  u.email AS user_email,
+  u.region AS user_region,
+  c.slug AS category_slug,
+  p.sku AS product_sku,
+  p.name AS product_name,
+  o.quantity,
+  o.total_cents,
+  o.status,
+  o.created_at
+FROM orders o
+INNER JOIN users u ON o.user_id = u.id
+INNER JOIN products p ON o.product_id = p.id
+INNER JOIN categories c ON p.category_id = c.id
+ORDER BY o.id ASC
+LIMIT ?`;
+
 export function exportsRouter(db: Db): Router {
   const router = Router();
 
@@ -54,53 +72,29 @@ export function exportsRouter(db: Db): Router {
     res.status(200);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="orders.csv"');
+    res.setHeader('Cache-Control', 'private, no-store');
     res.flushHeaders();
 
     if (!res.write(CSV_HEADER)) {
       await once(res, 'drain');
     }
 
-    const batchSize = 1000;
-    let remaining = limit;
-    let lastId = 0;
-
     try {
-      while (remaining > 0 && !res.destroyed) {
-        const take = Math.min(batchSize, remaining);
-        const rows = await db.query<ExportRow>(
-          `SELECT
-            o.id AS order_id,
-            u.email AS user_email,
-            u.region AS user_region,
-            c.slug AS category_slug,
-            p.sku AS product_sku,
-            p.name AS product_name,
-            o.quantity,
-            o.total_cents,
-            o.status,
-            o.created_at
-          FROM orders o
-          INNER JOIN users u ON o.user_id = u.id
-          INNER JOIN products p ON o.product_id = p.id
-          INNER JOIN categories c ON p.category_id = c.id
-          WHERE o.id > ?
-          ORDER BY o.id ASC
-          LIMIT ?`,
-          [lastId, take],
-        );
-        if (rows.length === 0) break;
-
-        let chunk = '';
-        for (const row of rows) {
-          chunk += rowToCsv(row);
+      let chunk = '';
+      for await (const row of db.streamQuery<ExportRow>(EXPORT_SQL, [limit])) {
+        if (res.destroyed) break;
+        chunk += rowToCsv(row);
+        if (chunk.length >= 64 * 1024) {
+          if (!res.write(chunk)) {
+            await once(res, 'drain');
+          }
+          chunk = '';
         }
+      }
+      if (chunk !== '' && !res.destroyed) {
         if (!res.write(chunk)) {
           await once(res, 'drain');
         }
-
-        lastId = rows[rows.length - 1].order_id;
-        remaining -= rows.length;
-        if (rows.length < take) break;
       }
       res.end();
     } catch (err) {

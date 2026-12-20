@@ -27,6 +27,7 @@ public class ExportController {
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType("text/csv; charset=utf-8"))
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"orders.csv\"")
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
                 .body(body);
     }
 }

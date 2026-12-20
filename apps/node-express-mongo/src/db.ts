@@ -34,6 +34,10 @@ export class MongoDb {
     return this.database.collection<T>(name);
   }
 
+  startSession() {
+    return this.client.startSession();
+  }
+
   async ensureIndexes(): Promise<void> {
     await Promise.all([
       this.collection('categories').createIndexes([

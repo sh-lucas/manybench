@@ -38,11 +38,18 @@ func main() {
 	uploadDir := envOr("UPLOAD_DIR", "/data/uploads")
 	mockIOURL := envOr("MOCK_IO_URL", "http://mock-io:8081/authorize")
 
+	batchTx := envOr("SQLITE_BATCH_TX", "false") == "true"
+	batchMaxSize, _ := strconv.Atoi(envOr("SQLITE_BATCH_MAX_SIZE", "32"))
+	batchMaxWaitUs, _ := strconv.Atoi(envOr("SQLITE_BATCH_MAX_WAIT_US", "1000"))
+
 	startupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	database, err := db.Open(startupCtx, db.Options{
-		Driver:   driver,
-		URL:      databaseURL,
-		MaxConns: parseMaxConns(),
+		Driver:       driver,
+		URL:          databaseURL,
+		MaxConns:     parseMaxConns(),
+		BatchTx:      batchTx,
+		BatchMaxSize: batchMaxSize,
+		BatchMaxWait: time.Duration(batchMaxWaitUs) * time.Microsecond,
 	})
 	cancel()
 	if err != nil {

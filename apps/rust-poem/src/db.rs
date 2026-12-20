@@ -6,6 +6,7 @@ use sqlx::mysql::{MySqlPool, MySqlPoolOptions};
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous};
 
+use crate::batcher::SqliteWriteBatcher;
 use crate::config::{Config, DbDriver};
 
 const SQLITE_SCHEMA: &str = include_str!("../schemas/sqlite.sql");
@@ -17,6 +18,7 @@ pub enum DbPool {
     Sqlite {
         read: SqlitePool,
         write: SqlitePool,
+        batcher: Option<SqliteWriteBatcher>,
     },
     Postgres(PgPool),
     MySql(MySqlPool),
@@ -42,7 +44,8 @@ impl DbPool {
                     .busy_timeout(Duration::from_secs(5))
                     .foreign_keys(true)
                     .pragma("cache_size", "-32000")
-                    .pragma("temp_store", "MEMORY");
+                    .pragma("temp_store", "MEMORY")
+                    .pragma("mmap_size", "1073741824");
 
                 let write = SqlitePoolOptions::new()
                     .max_connections(1)
@@ -56,7 +59,21 @@ impl DbPool {
                     .connect_with(opts)
                     .await?;
 
-                Ok(DbPool::Sqlite { read, write })
+                let batcher = if config.sqlite_batch_tx {
+                    Some(SqliteWriteBatcher::spawn(
+                        write.clone(),
+                        config.sqlite_batch_max_size,
+                        Duration::from_micros(config.sqlite_batch_max_wait_us),
+                    ))
+                } else {
+                    None
+                };
+
+                Ok(DbPool::Sqlite {
+                    read,
+                    write,
+                    batcher,
+                })
             }
             DbDriver::Postgres => {
                 let pool = PgPoolOptions::new()

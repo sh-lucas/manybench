@@ -1,4 +1,4 @@
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use poem::{
     handler,
     http::StatusCode,
@@ -66,6 +66,15 @@ pub async fn create_order(
 ) -> Result<(StatusCode, Json<Order>), AppError> {
     if req.quantity < 1 {
         return Err(AppError::BadRequest("quantity must be >= 1".to_string()));
+    }
+
+    if let DbPool::Sqlite {
+        batcher: Some(batcher),
+        ..
+    } = &state.db
+    {
+        let order = batcher.create_order(req).await?;
+        return Ok((StatusCode::CREATED, Json(order)));
     }
 
     let order = execute_order_tx(&state.db, &state.http, &state.config.mock_io_url, req.user_id, req.product_id, req.quantity, Some(req.notes), None).await?;
@@ -299,37 +308,29 @@ async fn execute_order_tx(
                 None => static_notes.unwrap_or_default(),
             };
 
+            let now = Utc::now();
             let res = sqlx::query(
-                "INSERT INTO orders (user_id, product_id, quantity, total_cents, status, notes) \
-                 VALUES (?, ?, ?, ?, 'confirmed', ?)",
+                "INSERT INTO orders (user_id, product_id, quantity, total_cents, status, notes, created_at) \
+                 VALUES (?, ?, ?, ?, 'confirmed', ?, ?)",
             )
             .bind(user_id)
             .bind(product_id)
             .bind(quantity)
             .bind(total_cents)
             .bind(&notes)
+            .bind(now.naive_utc())
             .execute(&mut *tx)
             .await?;
 
-            let id = res.last_insert_id() as i64;
-            let row = sqlx::query(
-                "SELECT id, user_id, product_id, quantity, total_cents, status, notes, created_at \
-                 FROM orders WHERE id = ?",
-            )
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-
-            let created_at: NaiveDateTime = row.get("created_at");
             let order = Order {
-                id: row.get("id"),
-                user_id: row.get("user_id"),
-                product_id: row.get("product_id"),
-                quantity: row.get("quantity"),
-                total_cents: row.get("total_cents"),
-                status: row.get("status"),
-                notes: row.get("notes"),
-                created_at: format_utc(created_at.and_utc()),
+                id: res.last_insert_id() as i64,
+                user_id,
+                product_id,
+                quantity,
+                total_cents,
+                status: "confirmed".to_string(),
+                notes,
+                created_at: format_utc(now),
             };
 
             tx.commit().await?;

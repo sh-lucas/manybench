@@ -96,11 +96,12 @@ export function productsRouter(db: Db): Router {
       throw httpError(400, 'Invalid category_id, price_cents or stock');
     }
 
+    const createdAt = nowIso();
     let id: number;
     if (db.driver === 'sqlite') {
       id = await db.insert(
         'INSERT INTO products (category_id, sku, name, description, price_cents, stock, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        [categoryId, sku, name, description, priceCents, stock, status, nowIso()],
+        [categoryId, sku, name, description, priceCents, stock, status, createdAt],
       );
     } else {
       id = await db.insert(
@@ -108,32 +109,56 @@ export function productsRouter(db: Db): Router {
         [categoryId, sku, name, description, priceCents, stock, status],
       );
     }
-    const created = await db.get<ProductRow>('SELECT * FROM products WHERE id = ?', [id]);
-    res.status(201).json(created);
+    res.status(201).json({
+      id,
+      category_id: categoryId,
+      sku,
+      name,
+      description,
+      price_cents: priceCents,
+      stock,
+      status,
+      created_at: createdAt,
+    });
   });
 
   router.put('/:id', async (req, res) => {
     const id = parseId(req.params.id);
     if (id === null) throw httpError(404, 'Product not found');
-    const existing = await db.get<ProductRow>('SELECT * FROM products WHERE id = ?', [id]);
-    if (!existing) throw httpError(404, 'Product not found');
 
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const name = typeof b.name === 'string' ? b.name : existing.name;
-    const description = typeof b.description === 'string' ? b.description : existing.description;
-    const priceCents = b.price_cents === undefined ? existing.price_cents : parseInteger(b.price_cents);
-    const stock = b.stock === undefined ? existing.stock : parseInteger(b.stock);
-    const status = typeof b.status === 'string' ? b.status : existing.status;
+    const name = typeof b.name === 'string' ? b.name : '';
+    const description = typeof b.description === 'string' ? b.description : '';
+    const priceCents = parseInteger(b.price_cents);
+    const stock = parseInteger(b.stock);
+    const status = typeof b.status === 'string' && b.status !== '' ? b.status : 'active';
 
-    if (priceCents === null || stock === null || stock < 0) {
-      throw httpError(400, 'Invalid price_cents or stock');
+    if (!name || priceCents === null || stock === null || stock < 0) {
+      throw httpError(400, 'Invalid name, price_cents or stock');
     }
 
-    await db.execute(
-      'UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? WHERE id = ?',
-      [name, description, priceCents, stock, status, id],
-    );
-    const updated = await db.get<ProductRow>('SELECT * FROM products WHERE id = ?', [id]);
+    let updated: ProductRow | null;
+    if (db.driver === 'mysql') {
+      const result = await db.execute(
+        'UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? WHERE id = ?',
+        [name, description, priceCents, stock, status, id],
+      );
+      if (result.changes === 0) throw httpError(404, 'Product not found');
+      updated = await db.get<ProductRow>('SELECT * FROM products WHERE id = ?', [id]);
+    } else if (db.driver === 'sqlite') {
+      // Single round-trip UPDATE ... RETURNING via writer (transaction/writeMutex).
+      updated = await db.transaction(async (tx) =>
+        tx.get<ProductRow>(
+          'UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? WHERE id = ? RETURNING *',
+          [name, description, priceCents, stock, status, id],
+        ),
+      );
+    } else {
+      updated = await db.get<ProductRow>(
+        'UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? WHERE id = ? RETURNING *',
+        [name, description, priceCents, stock, status, id],
+      );
+    }
     if (!updated) throw httpError(404, 'Product not found');
     res.status(200).json(updated);
   });

@@ -137,13 +137,11 @@ export class OrdersService {
       const totalCents = priceCents * quantity;
       const createdAt = formatDbTimestamp('sqlite');
 
-      await queryRunner.query(
-        `INSERT INTO orders (user_id, product_id, quantity, total_cents, status, notes, created_at)
-         VALUES (?, ?, ?, ?, 'confirmed', ?, ?)`,
-        [userId, productId, quantity, totalCents, notes, createdAt],
-      );
       const idRows = (await queryRunner.query(
-        'SELECT last_insert_rowid() AS id',
+        `INSERT INTO orders (user_id, product_id, quantity, total_cents, status, notes, created_at)
+         VALUES (?, ?, ?, ?, 'confirmed', ?, ?)
+         RETURNING id`,
+        [userId, productId, quantity, totalCents, notes, createdAt],
       )) as Array<{ id: number | string }>;
       const orderId = Number(idRows[0].id);
 

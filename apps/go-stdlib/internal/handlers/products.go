@@ -118,7 +118,15 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var id int64
-	if s.db.Driver == "mysql" {
+	if s.db.Batcher != nil {
+		err := s.db.Batcher.Do(r.Context(), func(tx *sql.Tx) error {
+			return tx.QueryRowContext(r.Context(), query+" RETURNING id", args...).Scan(&id)
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to create product")
+			return
+		}
+	} else if s.db.Driver == "mysql" {
 		res, err := s.db.Writer.ExecContext(r.Context(), query, args...)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to create product")
@@ -176,15 +184,34 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		s.db.Placeholder(5),
 		s.db.Placeholder(6),
 	)
-	if _, err := s.db.Writer.ExecContext(
-		r.Context(), query,
-		in.Name, in.Description, in.PriceCents, in.Stock, in.Status, id,
-	); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update product")
-		return
+	var (
+		p   Product
+		err error
+	)
+	if s.db.Batcher != nil {
+		err = s.db.Batcher.Do(r.Context(), func(tx *sql.Tx) error {
+			var scanErr error
+			p, scanErr = scanProduct(tx.QueryRowContext(
+				r.Context(), query+" RETURNING "+productColumns,
+				in.Name, in.Description, in.PriceCents, in.Stock, in.Status, id,
+			))
+			return scanErr
+		})
+	} else if s.db.Driver == "mysql" {
+		if _, err = s.db.Writer.ExecContext(
+			r.Context(), query,
+			in.Name, in.Description, in.PriceCents, in.Stock, in.Status, id,
+		); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update product")
+			return
+		}
+		p, err = s.getProduct(r.Context(), id)
+	} else {
+		p, err = scanProduct(s.db.Writer.QueryRowContext(
+			r.Context(), query+" RETURNING "+productColumns,
+			in.Name, in.Description, in.PriceCents, in.Stock, in.Status, id,
+		))
 	}
-
-	p, err := s.getProduct(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "product not found")
 		return
@@ -203,12 +230,26 @@ func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := fmt.Sprintf("DELETE FROM products WHERE id = %s", s.db.Placeholder(1))
-	res, err := s.db.Writer.ExecContext(r.Context(), query, id)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete product")
-		return
+	var (
+		affected int64
+		err      error
+	)
+	if s.db.Batcher != nil {
+		err = s.db.Batcher.Do(r.Context(), func(tx *sql.Tx) error {
+			res, execErr := tx.ExecContext(r.Context(), query, id)
+			if execErr != nil {
+				return execErr
+			}
+			affected, execErr = res.RowsAffected()
+			return execErr
+		})
+	} else {
+		var res sql.Result
+		res, err = s.db.Writer.ExecContext(r.Context(), query, id)
+		if err == nil {
+			affected, err = res.RowsAffected()
+		}
 	}
-	affected, err := res.RowsAffected()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete product")
 		return

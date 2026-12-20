@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import pg from 'pg';
+import QueryStream from 'pg-query-stream';
 import mysql from 'mysql2/promise';
 import { MYSQL_SCHEMA, POSTGRES_SCHEMA, SQLITE_SCHEMA } from './schema.js';
 import type { Config, DbDriver } from './config.js';
@@ -21,6 +22,7 @@ export interface Tx {
 export interface Db extends Tx {
   readonly driver: DbDriver;
   transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
+  streamQuery<T = any>(sql: string, params?: unknown[]): AsyncIterable<T>;
   close(): Promise<void>;
 }
 
@@ -31,6 +33,7 @@ const SQLITE_PRAGMAS = [
   'PRAGMA foreign_keys = ON;',
   'PRAGMA cache_size = -32000;',
   'PRAGMA temp_store = MEMORY;',
+  'PRAGMA mmap_size = 1073741824;',
 ].join('\n');
 
 function sqliteParams(params: unknown[] | undefined): unknown[] {
@@ -143,6 +146,13 @@ class SqliteDb implements Db {
     });
   }
 
+  async *streamQuery<T = any>(sql: string, params?: unknown[]): AsyncIterable<T> {
+    const stmt = this.reader.prepare(sql);
+    for (const row of stmt.iterate(...sqliteParams(params))) {
+      yield row as T;
+    }
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -220,6 +230,20 @@ class PostgresDb implements Db {
       }
       throw err;
     } finally {
+      client.release();
+    }
+  }
+
+  async *streamQuery<T = any>(sql: string, params?: unknown[]): AsyncIterable<T> {
+    const client = await this.pool.connect();
+    const qs = new QueryStream(toPgPlaceholders(sql), params as any[], { batchSize: 1000 });
+    const stream = client.query(qs);
+    try {
+      for await (const row of stream) {
+        yield row as T;
+      }
+    } finally {
+      stream.destroy();
       client.release();
     }
   }
@@ -304,6 +328,20 @@ class MysqlDb implements Db {
       }
       throw err;
     } finally {
+      conn.release();
+    }
+  }
+
+  async *streamQuery<T = any>(sql: string, params?: unknown[]): AsyncIterable<T> {
+    const conn = await this.pool.getConnection();
+    const rawConn = (conn as unknown as { connection: { query: (s: string, p?: unknown[]) => { stream: (opts?: Record<string, unknown>) => AsyncIterable<T> & { destroy?: () => void } } } }).connection;
+    const stream = rawConn.query(sql, params).stream({ highWaterMark: 1000 });
+    try {
+      for await (const row of stream) {
+        yield row as T;
+      }
+    } finally {
+      stream.destroy?.();
       conn.release();
     }
   }

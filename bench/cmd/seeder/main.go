@@ -142,6 +142,7 @@ func openDB(driver, rawURL string) (*sql.DB, error) {
 			"PRAGMA foreign_keys = ON;",
 			"PRAGMA cache_size = -32000;",
 			"PRAGMA temp_store = MEMORY;",
+			"PRAGMA mmap_size = 1073741824;",
 		} {
 			if _, err := db.Exec(p); err != nil {
 				return nil, fmt.Errorf("%s: %w", p, err)

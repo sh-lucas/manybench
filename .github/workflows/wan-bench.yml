@@ -1,0 +1,77 @@
+name: WAN Load Generator (Cloudflare Edge)
+
+on:
+  workflow_dispatch:
+    inputs:
+      label:
+        description: "Run label (e.g. rust-poem_sqlite_wan-cf_1000m)"
+        required: true
+        type: string
+      target_url:
+        description: "Public HTTPS target URL"
+        required: false
+        default: "https://bench.sh-lucas.dev"
+        type: string
+      scenarios:
+        description: "Space-separated scenarios"
+        required: false
+        default: "crud_read fts_search join_report csv_export crud_write tx_orders io_in_tx image_upload"
+        type: string
+      duration:
+        description: "Measured duration per scenario"
+        required: false
+        default: "12s"
+        type: string
+      warmup:
+        description: "Warmup duration per scenario"
+        required: false
+        default: "3s"
+        type: string
+
+jobs:
+  wan-loadgen:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: bench/go.mod
+
+      - name: Build loadgen
+        working-directory: bench
+        run: go build -o /tmp/loadgen ./cmd/loadgen
+
+      - name: Run WAN scenarios
+        env:
+          LABEL: ${{ inputs.label }}
+          TARGET_URL: ${{ inputs.target_url }}
+          SCENARIOS: ${{ inputs.scenarios }}
+          DURATION: ${{ inputs.duration }}
+          WARMUP: ${{ inputs.warmup }}
+        run: |
+          mkdir -p "wan-results/${LABEL}"
+          for sc in $SCENARIOS; do
+            case "$sc" in
+              crud_read)    CONC=32; DUR="$DURATION" ;;
+              crud_write)   CONC=16; DUR="$DURATION" ;;
+              fts_search)   CONC=24; DUR="$DURATION" ;;
+              tx_orders)    CONC=24; DUR="$DURATION" ;;
+              join_report)  CONC=16; DUR="$DURATION" ;;
+              csv_export)   CONC=4;  DUR="20s" ;;
+              image_upload) CONC=8;  DUR="$DURATION" ;;
+              io_in_tx)     CONC=24; DUR="$DURATION" ;;
+              *)            CONC=16; DUR="$DURATION" ;;
+            esac
+            echo "=== [WAN-CI] ${LABEL} :: ${sc} (conc=${CONC}, warmup=${WARMUP}, dur=${DUR}) ==="
+            /tmp/loadgen -url "$TARGET_URL" -scenario "$sc" -concurrency "$CONC" -warmup "$WARMUP" -duration "$DUR" -out "wan-results/${LABEL}/${sc}.json"
+          done
+
+      - name: Upload WAN results artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wan-${{ inputs.label }}
+          path: wan-results/${{ inputs.label }}/*.json
+          retention-days: 7

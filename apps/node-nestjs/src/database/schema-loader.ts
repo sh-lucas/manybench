@@ -38,6 +38,7 @@ export async function applySqlitePragmas(dataSource: DataSource): Promise<void> 
   db.pragma('foreign_keys = ON');
   db.pragma('cache_size = -32000');
   db.pragma('temp_store = MEMORY');
+  db.pragma('mmap_size = 1073741824');
 }
 
 export async function runSchemaMigration(dataSource: DataSource, driver: DbDriver): Promise<void> {

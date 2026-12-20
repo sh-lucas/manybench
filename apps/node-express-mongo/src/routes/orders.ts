@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import type { Document } from 'mongodb';
+import type { ClientSession, Document } from 'mongodb';
 import type { MongoDb } from '../db.js';
 import { httpError, parseInteger } from '../http.js';
 
@@ -38,8 +38,9 @@ function parseOrderBase(body: Record<string, unknown>): OrderBase {
   return { userId, productId, quantity, notes };
 }
 
-async function reserveProduct(
+async function reserveProductInTx(
   db: MongoDb,
+  session: ClientSession,
   productId: number,
   quantity: number,
 ): Promise<{ price_cents: number }> {
@@ -48,35 +49,30 @@ async function reserveProduct(
     { id: productId, stock: { $gte: quantity } },
     { $inc: { stock: -quantity } },
     {
+      session,
       returnDocument: 'after',
       projection: { _id: 0, price_cents: 1, stock: 1 },
     },
   );
   if (!updated) {
-    const exists = await products.findOne({ id: productId }, { projection: { _id: 1 } });
+    const exists = await products.findOne(
+      { id: productId },
+      { session, projection: { _id: 1 } },
+    );
     if (!exists) throw httpError(404, 'Product not found');
     throw httpError(409, 'Insufficient stock');
   }
   return updated;
 }
 
-async function releaseProduct(db: MongoDb, productId: number, quantity: number): Promise<void> {
-  try {
-    await db
-      .collection<ProductDoc>('products')
-      .updateOne({ id: productId }, { $inc: { stock: quantity } });
-  } catch (err) {
-    console.error('failed to restore product stock:', err);
-  }
-}
-
-async function insertOrder(
+async function insertOrderInTx(
   db: MongoDb,
+  session: ClientSession,
+  id: number,
   base: OrderBase,
   priceCents: number,
   notes = base.notes,
 ): Promise<OrderDoc> {
-  const id = await db.nextId('orders');
   const order: OrderDoc = {
     id,
     user_id: base.userId,
@@ -87,7 +83,7 @@ async function insertOrder(
     notes,
     created_at: new Date(),
   };
-  await db.collection<OrderDoc>('orders').insertOne({ ...order });
+  await db.collection<OrderDoc>('orders').insertOne({ ...order }, { session });
   return order;
 }
 
@@ -123,13 +119,16 @@ export function ordersRouter(db: MongoDb, mockIoUrl: string): Router {
 
   router.post('/', async (req, res) => {
     const base = parseOrderBase((req.body ?? {}) as Record<string, unknown>);
-    const product = await reserveProduct(db, base.productId, base.quantity);
-    let order: OrderDoc;
+    const orderId = await db.nextId('orders');
+    const session = db.startSession();
+    let order!: OrderDoc;
     try {
-      order = await insertOrder(db, base, product.price_cents);
-    } catch (err) {
-      await releaseProduct(db, base.productId, base.quantity);
-      throw err;
+      await session.withTransaction(async () => {
+        const product = await reserveProductInTx(db, session, base.productId, base.quantity);
+        order = await insertOrderInTx(db, session, orderId, base, product.price_cents);
+      });
+    } finally {
+      await session.endSession();
     }
     res.status(201).json(order);
   });
@@ -141,23 +140,25 @@ export function ordersRouter(db: MongoDb, mockIoUrl: string): Router {
     if (rawDelay === null) throw httpError(400, 'Invalid delay_ms');
     const delayMs = Math.min(5000, Math.max(0, rawDelay));
 
-    const product = await reserveProduct(db, base.productId, base.quantity);
-
-    let authCode: string;
+    const orderId = await db.nextId('orders');
+    const session = db.startSession();
+    let order!: OrderDoc;
     try {
-      // Stock is already decremented; the external HTTP call happens before the order insert.
-      authCode = await authorize(mockIoUrl, delayMs);
-    } catch (err) {
-      await releaseProduct(db, base.productId, base.quantity);
-      throw err;
-    }
-
-    let order: OrderDoc;
-    try {
-      order = await insertOrder(db, base, product.price_cents, `auth:${authCode}`);
-    } catch (err) {
-      await releaseProduct(db, base.productId, base.quantity);
-      throw err;
+      await session.withTransaction(async () => {
+        const product = await reserveProductInTx(db, session, base.productId, base.quantity);
+        // External HTTP call runs while the MongoDB multi-document ACID transaction is open.
+        const authCode = await authorize(mockIoUrl, delayMs);
+        order = await insertOrderInTx(
+          db,
+          session,
+          orderId,
+          base,
+          product.price_cents,
+          `auth:${authCode}`,
+        );
+      });
+    } finally {
+      await session.endSession();
     }
     res.status(201).json(order);
   });
