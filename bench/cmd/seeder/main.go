@@ -108,6 +108,9 @@ func main() {
 	if err := analyze(ctx, db, *driver); err != nil {
 		log.Fatalf("analyze: %v", err)
 	}
+	if err := checkpoint(ctx, db, *driver); err != nil {
+		log.Printf("checkpoint note (%s): %v", *driver, err)
+	}
 
 	log.Printf("seeded %s (%d categories, %d users, %d products, %d orders) in %s",
 		*driver, numCategories, numUsers, numProducts, numOrders, time.Since(start).Round(time.Millisecond))
@@ -140,9 +143,11 @@ func openDB(driver, rawURL string) (*sql.DB, error) {
 			"PRAGMA synchronous = NORMAL;",
 			"PRAGMA busy_timeout = 5000;",
 			"PRAGMA foreign_keys = ON;",
-			"PRAGMA cache_size = -32000;",
+			"PRAGMA cache_size = -16000;",
 			"PRAGMA temp_store = MEMORY;",
 			"PRAGMA mmap_size = 1073741824;",
+			"PRAGMA wal_autocheckpoint = 0;",
+			"PRAGMA journal_size_limit = 67108864;",
 		} {
 			if _, err := db.Exec(p); err != nil {
 				return nil, fmt.Errorf("%s: %w", p, err)
@@ -390,6 +395,18 @@ func analyze(ctx context.Context, db *sql.DB, driver string) error {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+func checkpoint(ctx context.Context, db *sql.DB, driver string) error {
+	switch driver {
+	case "sqlite":
+		_, err := db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+		return err
+	case "postgres":
+		_, err := db.ExecContext(ctx, "CHECKPOINT")
+		return err
 	}
 	return nil
 }

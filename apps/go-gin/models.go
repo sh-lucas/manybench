@@ -57,7 +57,23 @@ func (f *flexTime) Scan(src any) error {
 	return nil
 }
 
+func isRFC3339UTC(s string) bool {
+	if len(s) != 20 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' || s[19] != 'Z' {
+		return false
+	}
+	for _, i := range [...]int{0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18} {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func (f *flexTime) setString(s string) {
+	if isRFC3339UTC(s) {
+		f.value = s
+		return
+	}
 	layouts := []string{
 		time.RFC3339Nano,
 		time.RFC3339,

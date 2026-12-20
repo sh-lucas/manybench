@@ -36,6 +36,11 @@ pub struct Config {
     pub upload_dir: String,
     pub mock_io_url: String,
     pub db_max_conns: u32,
+    pub db_tls: bool,
+    pub sqlite_sync_mode: String,
+    pub sqlite_cache_kb: i64,
+    pub sqlite_checkpoint_interval_ms: u64,
+    pub sqlite_read_conns: u32,
     pub sqlite_batch_tx: bool,
     pub sqlite_batch_max_size: usize,
     pub sqlite_batch_max_wait_us: u64,
@@ -58,9 +63,45 @@ impl Config {
             .unwrap_or_else(|_| "http://mock-io:8081/authorize".to_string());
 
         let db_max_conns = env::var("DB_MAX_CONNS")
-            .unwrap_or_else(|_| "25".to_string())
+            .unwrap_or_else(|_| "50".to_string())
             .parse::<u32>()
             .map_err(|e| format!("invalid DB_MAX_CONNS: {e}"))?
+            .max(1);
+
+        let db_tls = env::var("DB_TLS")
+            .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+            .unwrap_or(false);
+
+        let sqlite_sync_mode = match env::var("SQLITE_SYNC_MODE")
+            .unwrap_or_else(|_| "NORMAL".to_string())
+            .trim()
+            .to_ascii_uppercase()
+            .as_str()
+        {
+            "NORMAL" => "NORMAL".to_string(),
+            "FULL" => "FULL".to_string(),
+            other => {
+                return Err(format!(
+                    "invalid SQLITE_SYNC_MODE '{other}': expected NORMAL or FULL"
+                ));
+            }
+        };
+
+        let sqlite_cache_kb = env::var("SQLITE_CACHE_KB")
+            .unwrap_or_else(|_| "16000".to_string())
+            .parse::<i64>()
+            .map_err(|e| format!("invalid SQLITE_CACHE_KB: {e}"))?
+            .max(1);
+
+        let sqlite_checkpoint_interval_ms = env::var("SQLITE_CHECKPOINT_INTERVAL_MS")
+            .unwrap_or_else(|_| "5000".to_string())
+            .parse::<u64>()
+            .map_err(|e| format!("invalid SQLITE_CHECKPOINT_INTERVAL_MS: {e}"))?;
+
+        let sqlite_read_conns = env::var("SQLITE_READ_CONNS")
+            .unwrap_or_else(|_| "8".to_string())
+            .parse::<u32>()
+            .map_err(|e| format!("invalid SQLITE_READ_CONNS: {e}"))?
             .max(1);
 
         let sqlite_batch_tx = env::var("SQLITE_BATCH_TX")
@@ -84,6 +125,11 @@ impl Config {
             upload_dir,
             mock_io_url,
             db_max_conns,
+            db_tls,
+            sqlite_sync_mode,
+            sqlite_cache_kb,
+            sqlite_checkpoint_interval_ms,
+            sqlite_read_conns,
             sqlite_batch_tx,
             sqlite_batch_max_size,
             sqlite_batch_max_wait_us,

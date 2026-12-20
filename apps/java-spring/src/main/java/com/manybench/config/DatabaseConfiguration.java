@@ -36,6 +36,9 @@ public class DatabaseConfiguration {
         }
 
         int maxConnections = parseMaxConnections(environment.getProperty("DB_MAX_CONNS"));
+        String rawTls = environment.getProperty("DB_TLS");
+        boolean tlsExplicit = rawTls != null && !rawTls.isBlank();
+        boolean tls = parseTls(rawTls);
 
         URI uri = URI.create(databaseUrl);
         String username = "";
@@ -59,6 +62,8 @@ public class DatabaseConfiguration {
             database = "manybench";
         }
 
+        Map<String, String> parameters = parseQuery(uri.getRawQuery());
+        boolean effectiveTls;
         String jdbcUrl;
         if (driver.equals("mysql")) {
             StringBuilder url = new StringBuilder("jdbc:mysql://").append(host);
@@ -67,10 +72,25 @@ public class DatabaseConfiguration {
             }
             url.append('/').append(database);
 
-            Map<String, String> parameters = parseQuery(uri.getRawQuery());
+            if (tlsExplicit) {
+                parameters.put("sslMode", tls ? "REQUIRED" : "DISABLED");
+            } else {
+                parameters.putIfAbsent("sslMode", "DISABLED");
+            }
+            effectiveTls = !"DISABLED".equalsIgnoreCase(parameters.get("sslMode"));
+
             parameters.putIfAbsent("allowPublicKeyRetrieval", "true");
             parameters.putIfAbsent("serverTimezone", "UTC");
             parameters.putIfAbsent("characterEncoding", "UTF-8");
+            parameters.putIfAbsent("cachePrepStmts", "true");
+            parameters.putIfAbsent("prepStmtCacheSize", "250");
+            parameters.putIfAbsent("prepStmtCacheSqlLimit", "2048");
+            parameters.putIfAbsent("useServerPrepStmts", "true");
+            parameters.putIfAbsent("useLocalSessionState", "true");
+            parameters.putIfAbsent("cacheResultSetMetadata", "true");
+            parameters.putIfAbsent("cacheServerConfiguration", "true");
+            parameters.putIfAbsent("elideSetAutoCommits", "true");
+            parameters.putIfAbsent("maintainTimeStats", "false");
             if (!parameters.isEmpty()) {
                 url.append('?').append(encodeQuery(parameters));
             }
@@ -81,14 +101,22 @@ public class DatabaseConfiguration {
                 url.append(':').append(port);
             }
             url.append('/').append(database);
-            String rawQuery = uri.getRawQuery();
-            if (rawQuery != null && !rawQuery.isBlank()) {
-                url.append('?').append(rawQuery);
+
+            if (tlsExplicit) {
+                parameters.put("sslmode", tls ? "require" : "disable");
+            } else {
+                parameters.putIfAbsent("sslmode", "disable");
+            }
+            effectiveTls = !"disable".equalsIgnoreCase(parameters.get("sslmode"));
+
+            parameters.putIfAbsent("prepareThreshold", "1");
+            if (!parameters.isEmpty()) {
+                url.append('?').append(encodeQuery(parameters));
             }
             jdbcUrl = url.toString();
         }
 
-        return new DatabaseSettings(driver, jdbcUrl, username, password, maxConnections);
+        return new DatabaseSettings(driver, jdbcUrl, username, password, maxConnections, effectiveTls);
     }
 
     @Bean
@@ -112,14 +140,22 @@ public class DatabaseConfiguration {
 
     private static int parseMaxConnections(String rawValue) {
         if (rawValue == null || rawValue.isBlank()) {
-            return 25;
+            return 50;
         }
         try {
             int value = Integer.parseInt(rawValue.trim());
             return Math.max(1, value);
         } catch (NumberFormatException ignored) {
-            return 25;
+            return 50;
         }
+    }
+
+    private static boolean parseTls(String rawValue) {
+        if (rawValue == null || rawValue.isBlank()) {
+            return false;
+        }
+        String normalized = rawValue.trim().toLowerCase(Locale.ROOT);
+        return normalized.equals("true") || normalized.equals("1") || normalized.equals("yes");
     }
 
     private static String decode(String value) {

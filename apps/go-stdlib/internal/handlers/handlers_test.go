@@ -486,6 +486,115 @@ func TestReportOrders(t *testing.T) {
 	}
 }
 
+func TestReportAnalyticsAndTopProducts(t *testing.T) {
+	env := newTestEnv(t)
+
+	// Add enterprise users, a books order, and a cancelled order to exercise filters & window ranking.
+	ctx := context.Background()
+	for _, q := range []string{
+		`INSERT INTO users (id, email, name, region, tier, created_at) VALUES
+			(3, 'ent1@example.test', 'Ent One', 'us-east', 'enterprise', '2026-01-01T00:00:00Z'),
+			(4, 'ent2@example.test', 'Ent Two', 'us-east', 'enterprise', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO orders (id, user_id, product_id, quantity, total_cents, status, notes, created_at) VALUES
+			(5, 3, 2, 1, 5000, 'confirmed', 'ent-1', '2026-01-05T00:00:00Z'),
+			(6, 4, 1, 2, 3000, 'shipped',   'ent-2', '2026-01-06T00:00:00Z'),
+			(7, 3, 3, 2, 5000, 'confirmed', 'ent-3', '2026-01-07T00:00:00Z'),
+			(8, 3, 3, 5, 9999, 'cancelled', 'ent-4', '2026-01-08T00:00:00Z')`,
+	} {
+		if _, err := env.db.Writer.ExecContext(ctx, q); err != nil {
+			t.Fatalf("seed analytics data: %v", err)
+		}
+	}
+
+	// Default analytics: region=us-east, status=confirmed.
+	// Electronics (id=1): orders 1(u1,q=2,3998), 2(u1,q=1,5000), 4(u1,q=3,5997), 5(u3,q=1,5000) -> count=4, units=7, rev=19995, avg=4999, buyers=2
+	// Books (id=2): order 7(u3,q=2,5000) -> count=1, units=2, rev=5000, avg=5000, buyers=1
+	resp, body := env.do("GET", "/api/reports/analytics", nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("analytics status=%d body=%s", resp.StatusCode, body)
+	}
+	analytics := decodeBody[struct {
+		Region     string                       `json:"region"`
+		Status     string                       `json:"status"`
+		Categories []handlers.AnalyticsCategory `json:"categories"`
+		Count      int                          `json:"count"`
+	}](t, body)
+	if analytics.Region != "us-east" || analytics.Status != "confirmed" || analytics.Count != 2 || len(analytics.Categories) != 2 {
+		t.Fatalf("unexpected analytics envelope: %+v", analytics)
+	}
+	c0 := analytics.Categories[0]
+	if c0.CategoryID != 1 || c0.CategorySlug != "electronics" || c0.OrderCount != 4 || c0.TotalUnits != 7 ||
+		c0.TotalRevenueCents != 19995 || c0.AvgOrderCents != 4999 || c0.UniqueBuyers != 2 {
+		t.Fatalf("unexpected electronics analytics: %+v", c0)
+	}
+	c1 := analytics.Categories[1]
+	if c1.CategoryID != 2 || c1.CategorySlug != "books" || c1.OrderCount != 1 || c1.TotalRevenueCents != 5000 || c1.UniqueBuyers != 1 {
+		t.Fatalf("unexpected books analytics: %+v", c1)
+	}
+
+	// Empty analytics must encode [] not null.
+	resp, body = env.do("GET", "/api/reports/analytics?region=ap-south&status=confirmed", nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("empty analytics status=%d body=%s", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), `"categories":[]`) {
+		t.Fatalf("expected empty array for categories, got %s", body)
+	}
+
+	// Default top-products: tier=enterprise, limit=20 (status IN ('confirmed','shipped')).
+	// Product 2 (cat 1): 5000 (rank 1, share 62.5%)
+	// Product 3 (cat 2): 5000 (rank 1, share 100.0%)
+	// Product 1 (cat 1): 3000 (rank 2, share 37.5%)
+	resp, body = env.do("GET", "/api/reports/top-products", nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("top-products status=%d body=%s", resp.StatusCode, body)
+	}
+	top := decodeBody[struct {
+		Tier  string                `json:"tier"`
+		Limit int                   `json:"limit"`
+		Items []handlers.TopProduct `json:"items"`
+		Count int                   `json:"count"`
+	}](t, body)
+	if top.Tier != "enterprise" || top.Limit != 20 || top.Count != 3 || len(top.Items) != 3 {
+		t.Fatalf("unexpected top-products envelope: %+v", top)
+	}
+	if top.Items[0].ProductID != 2 || top.Items[0].CategoryRank != 1 || top.Items[0].CategorySharePct != 62.5 {
+		t.Fatalf("unexpected item[0]: %+v", top.Items[0])
+	}
+	if top.Items[1].ProductID != 3 || top.Items[1].CategoryRank != 1 || top.Items[1].CategorySharePct != 100 {
+		t.Fatalf("unexpected item[1]: %+v", top.Items[1])
+	}
+	if top.Items[2].ProductID != 1 || top.Items[2].CategoryRank != 2 || top.Items[2].CategorySharePct != 37.5 {
+		t.Fatalf("unexpected item[2]: %+v", top.Items[2])
+	}
+
+	// Limit clamping 1..100.
+	resp, body = env.do("GET", "/api/reports/top-products?tier=enterprise&limit=0", nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("top-products limit=0 status=%d", resp.StatusCode)
+	}
+	clampedLow := decodeBody[struct {
+		Limit int `json:"limit"`
+		Count int `json:"count"`
+	}](t, body)
+	if clampedLow.Limit != 1 || clampedLow.Count != 1 {
+		t.Fatalf("expected limit clamped to 1, got %+v", clampedLow)
+	}
+	resp, body = env.do("GET", "/api/reports/top-products?tier=enterprise&limit=500", nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("top-products limit=500 status=%d", resp.StatusCode)
+	}
+	if got := decodeBody[struct{ Limit int `json:"limit"` }](t, body).Limit; got != 100 {
+		t.Fatalf("expected limit clamped to 100, got %d", got)
+	}
+
+	// Empty top-products must encode [] not null.
+	resp, body = env.do("GET", "/api/reports/top-products?tier=unknown", nil, nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"items":[]`) {
+		t.Fatalf("expected empty items array, status=%d body=%s", resp.StatusCode, body)
+	}
+}
+
 func TestCSVExport(t *testing.T) {
 	env := newTestEnv(t)
 	resp, body := env.do("GET", "/api/exports/orders.csv?limit=2", nil, nil)

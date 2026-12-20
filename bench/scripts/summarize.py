@@ -7,9 +7,12 @@ import os
 from collections import defaultdict
 
 SCENARIO_ORDER = [
+    "mixed_workload",
     "crud_read",
     "fts_search",
     "join_report",
+    "analytics_report",
+    "top_products",
     "csv_export",
     "crud_write",
     "tx_orders",
@@ -34,6 +37,7 @@ def load_all(root="results/raw"):
             "stack": meta.get("stack", ""),
             "db": meta.get("db", ""),
             "db_mode": meta.get("db_mode", "durable"),
+            "topology": meta.get("topology", "sidecar"),
             "net": meta.get("net", ""),
             "cpu_limit": meta.get("cpu_limit", ""),
             "scenario": load.get("scenario", os.path.splitext(os.path.basename(path))[0]),

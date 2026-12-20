@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 )
@@ -139,7 +138,7 @@ func (b *WriteBatcher) executeBatch(batch []batchItem) {
 			results[i] = item.ctx.Err()
 			continue
 		}
-		sp := fmt.Sprintf("sp_%d", i)
+		const sp = "mb_sp"
 		if _, err := tx.ExecContext(item.ctx, "SAVEPOINT "+sp); err != nil {
 			results[i] = err
 			continue

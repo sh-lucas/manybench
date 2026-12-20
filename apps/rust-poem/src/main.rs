@@ -29,6 +29,8 @@ pub fn build_app(state: AppState) -> impl poem::Endpoint {
         .at("/api/orders", post(orders::create_order))
         .at("/api/orders/with-io", post(orders::create_order_with_io))
         .at("/api/reports/orders", get(reports::orders_report))
+        .at("/api/reports/analytics", get(reports::analytics_report))
+        .at("/api/reports/top-products", get(reports::top_products))
         .at("/api/exports/orders.csv", get(exports::export_orders_csv))
         .at("/api/uploads", post(uploads::upload_file))
         .at("/api/uploads/:id", delete(uploads::delete_upload))
@@ -134,6 +136,11 @@ mod tests {
             upload_dir: upload_dir.to_string_lossy().to_string(),
             mock_io_url,
             db_max_conns: 8,
+            db_tls: false,
+            sqlite_sync_mode: "NORMAL".to_string(),
+            sqlite_cache_kb: 16000,
+            sqlite_checkpoint_interval_ms: 5000,
+            sqlite_read_conns: 8,
             sqlite_batch_tx: false,
             sqlite_batch_max_size: 32,
             sqlite_batch_max_wait_us: 1000,
@@ -354,6 +361,50 @@ mod tests {
                 >= items[1]["product_price_cents"].as_i64().unwrap()
         );
 
+        // 5b. Analytics report
+        let resp = cli
+            .get(format!("{base}/api/reports/analytics"))
+            .query(&[("region", "us-east"), ("status", "confirmed")])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let analytics: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(analytics["region"], "us-east");
+        assert_eq!(analytics["status"], "confirmed");
+        let cats = analytics["categories"].as_array().unwrap();
+        assert_eq!(cats.len(), 1);
+        assert_eq!(analytics["count"], 1);
+        assert_eq!(cats[0]["category_slug"], "electronics");
+        assert_eq!(cats[0]["order_count"], 3);
+        assert_eq!(cats[0]["total_units"], 6);
+        assert_eq!(cats[0]["total_revenue_cents"], 50000);
+        assert_eq!(cats[0]["avg_order_cents"], 16667);
+        assert_eq!(cats[0]["unique_buyers"], 1);
+
+        // 5c. Top products report (CTE + window functions)
+        let resp = cli
+            .get(format!("{base}/api/reports/top-products"))
+            .query(&[("tier", "pro"), ("limit", "20")])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let top: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(top["tier"], "pro");
+        assert_eq!(top["limit"], 20);
+        let top_items = top["items"].as_array().unwrap();
+        assert_eq!(top_items.len(), 2);
+        assert_eq!(top["count"], 2);
+        assert_eq!(top_items[0]["product_id"], 1);
+        assert_eq!(top_items[0]["total_revenue_cents"], 30000);
+        assert_eq!(top_items[0]["category_rank"], 1);
+        assert_eq!(top_items[0]["category_share_pct"], 60.0);
+        assert_eq!(top_items[1]["product_id"], 2);
+        assert_eq!(top_items[1]["total_revenue_cents"], 20000);
+        assert_eq!(top_items[1]["category_rank"], 2);
+        assert_eq!(top_items[1]["category_share_pct"], 40.0);
+
         // 6. Streaming CSV export
         let resp = cli
             .get(format!("{base}/api/exports/orders.csv?limit=100"))
@@ -448,6 +499,11 @@ mod tests {
             upload_dir: tmp_dir.join("uploads").to_string_lossy().to_string(),
             mock_io_url: "http://127.0.0.1:1/unused".to_string(),
             db_max_conns: 8,
+            db_tls: false,
+            sqlite_sync_mode: "NORMAL".to_string(),
+            sqlite_cache_kb: 16000,
+            sqlite_checkpoint_interval_ms: 0,
+            sqlite_read_conns: 8,
             sqlite_batch_tx: true,
             sqlite_batch_max_size: 16,
             sqlite_batch_max_wait_us: 10_000,

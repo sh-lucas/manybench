@@ -2,9 +2,11 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use sqlx::mysql::{MySqlPool, MySqlPoolOptions};
-use sqlx::postgres::{PgPool, PgPoolOptions};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions, MySqlSslMode};
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
+};
 
 use crate::batcher::SqliteWriteBatcher;
 use crate::config::{Config, DbDriver};
@@ -37,27 +39,70 @@ impl DbPool {
             DbDriver::Sqlite => {
                 ensure_sqlite_parent_dir(&config.database_url);
 
-                let opts = SqliteConnectOptions::from_str(&config.database_url)?
+                let sync_mode = if config.sqlite_sync_mode == "FULL" {
+                    SqliteSynchronous::Full
+                } else {
+                    SqliteSynchronous::Normal
+                };
+                let cache_size = format!("-{}", config.sqlite_cache_kb);
+
+                let write_opts = SqliteConnectOptions::from_str(&config.database_url)?
                     .create_if_missing(true)
                     .journal_mode(SqliteJournalMode::Wal)
-                    .synchronous(SqliteSynchronous::Normal)
+                    .synchronous(sync_mode)
                     .busy_timeout(Duration::from_secs(5))
                     .foreign_keys(true)
-                    .pragma("cache_size", "-32000")
+                    .pragma("cache_size", cache_size.clone())
                     .pragma("temp_store", "MEMORY")
-                    .pragma("mmap_size", "1073741824");
+                    .pragma("mmap_size", "1073741824")
+                    .pragma("wal_autocheckpoint", "0")
+                    .pragma("journal_size_limit", "67108864");
 
                 let write = SqlitePoolOptions::new()
                     .max_connections(1)
                     .acquire_timeout(Duration::from_secs(30))
-                    .connect_with(opts.clone())
+                    .connect_with(write_opts)
                     .await?;
 
+                let read_opts = SqliteConnectOptions::from_str(&config.database_url)?
+                    .read_only(true)
+                    .busy_timeout(Duration::from_secs(5))
+                    .foreign_keys(true)
+                    .pragma("cache_size", cache_size.clone())
+                    .pragma("temp_store", "MEMORY")
+                    .pragma("mmap_size", "1073741824");
+
                 let read = SqlitePoolOptions::new()
-                    .max_connections(8)
+                    .max_connections(config.sqlite_read_conns)
                     .acquire_timeout(Duration::from_secs(30))
-                    .connect_with(opts)
+                    .connect_with(read_opts)
                     .await?;
+
+                if !config.database_url.contains(":memory:")
+                    && config.sqlite_checkpoint_interval_ms > 0
+                {
+                    let ckpt_opts = SqliteConnectOptions::from_str(&config.database_url)?
+                        .busy_timeout(Duration::from_secs(5));
+                    let ckpt_pool = SqlitePoolOptions::new()
+                        .max_connections(1)
+                        .acquire_timeout(Duration::from_secs(30))
+                        .connect_with(ckpt_opts)
+                        .await?;
+                    let interval_ms = config.sqlite_checkpoint_interval_ms;
+                    tokio::spawn(async move {
+                        let mut interval =
+                            tokio::time::interval(Duration::from_millis(interval_ms));
+                        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                        // Skip the immediate initial tick so startup/migration completes first.
+                        interval.tick().await;
+                        loop {
+                            interval.tick().await;
+                            let _ = sqlx::query("PRAGMA wal_checkpoint(PASSIVE)")
+                                .execute(&ckpt_pool)
+                                .await;
+                        }
+                    });
+                }
 
                 let batcher = if config.sqlite_batch_tx {
                     Some(SqliteWriteBatcher::spawn(
@@ -76,18 +121,29 @@ impl DbPool {
                 })
             }
             DbDriver::Postgres => {
+                let mut opts = PgConnectOptions::from_str(&config.database_url)?;
+                if config.db_tls {
+                    opts = opts.ssl_mode(PgSslMode::Require);
+                }
                 let pool = PgPoolOptions::new()
                     .max_connections(config.db_max_conns)
                     .acquire_timeout(Duration::from_secs(30))
-                    .connect(&config.database_url)
+                    .connect_with(opts)
                     .await?;
                 Ok(DbPool::Postgres(pool))
             }
             DbDriver::MySql => {
+                let ssl_mode = if config.db_tls {
+                    MySqlSslMode::Required
+                } else {
+                    MySqlSslMode::Disabled
+                };
+                let opts = MySqlConnectOptions::from_str(&config.database_url)?
+                    .ssl_mode(ssl_mode);
                 let pool = MySqlPoolOptions::new()
                     .max_connections(config.db_max_conns)
                     .acquire_timeout(Duration::from_secs(30))
-                    .connect(&config.database_url)
+                    .connect_with(opts)
                     .await?;
                 Ok(DbPool::MySql(pool))
             }

@@ -137,6 +137,48 @@ pub struct OrderReportResponse {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct AnalyticsCategoryItem {
+    pub category_id: i64,
+    pub category_slug: String,
+    pub category_name: String,
+    pub order_count: i64,
+    pub total_units: i64,
+    pub total_revenue_cents: i64,
+    pub avg_order_cents: i64,
+    pub unique_buyers: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AnalyticsReportResponse {
+    pub region: String,
+    pub status: String,
+    pub categories: Vec<AnalyticsCategoryItem>,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TopProductItem {
+    pub product_id: i64,
+    pub product_sku: String,
+    pub product_name: String,
+    pub category_id: i64,
+    pub category_slug: String,
+    pub order_count: i64,
+    pub total_units: i64,
+    pub total_revenue_cents: i64,
+    pub category_rank: i64,
+    pub category_share_pct: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TopProductsResponse {
+    pub tier: String,
+    pub limit: i64,
+    pub items: Vec<TopProductItem>,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct UploadResponse {
     pub id: i64,
     pub filename: String,

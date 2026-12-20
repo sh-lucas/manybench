@@ -21,6 +21,10 @@ interface ProductRow {
   created_at: string;
 }
 
+const PRODUCT_COLUMNS = 'id, category_id, sku, name, description, price_cents, stock, status, created_at';
+const PRODUCT_COLUMNS_P =
+  'p.id, p.category_id, p.sku, p.name, p.description, p.price_cents, p.stock, p.status, p.created_at';
+
 function sanitizeFtsQuery(input: string): string[] {
   const tokens = input.match(/[\p{L}\p{N}_]+/gu) ?? [];
   return tokens.map((token) => `"${token.replace(/"/g, '""')}"`);
@@ -44,18 +48,18 @@ export function productsRouter(db: Db): Router {
       } else {
         const match = terms.join(' ');
         items = await db.query<ProductRow>(
-          'SELECT p.* FROM products_fts f JOIN products p ON p.id = f.rowid WHERE products_fts MATCH ? ORDER BY bm25(products_fts) LIMIT ?',
+          `SELECT ${PRODUCT_COLUMNS_P} FROM products_fts f JOIN products p ON p.id = f.rowid WHERE products_fts MATCH ? ORDER BY bm25(products_fts) LIMIT ?`,
           [match, limit],
         );
       }
     } else if (db.driver === 'postgres') {
       items = await db.query<ProductRow>(
-        "SELECT * FROM products WHERE to_tsvector('english', name || ' ' || description) @@ plainto_tsquery('english', ?) ORDER BY ts_rank(to_tsvector('english', name || ' ' || description), plainto_tsquery('english', ?)) DESC LIMIT ?",
-        [q, q, limit],
+        `SELECT ${PRODUCT_COLUMNS} FROM products, plainto_tsquery('english', ?) AS q WHERE search_tsv @@ q ORDER BY ts_rank(search_tsv, q) DESC LIMIT ?`,
+        [q, limit],
       );
     } else {
       items = await db.query<ProductRow>(
-        'SELECT * FROM products WHERE MATCH(name, description) AGAINST(? IN NATURAL LANGUAGE MODE) LIMIT ?',
+        `SELECT ${PRODUCT_COLUMNS} FROM products WHERE MATCH(name, description) AGAINST(? IN NATURAL LANGUAGE MODE) LIMIT ?`,
         [q, limit],
       );
     }
@@ -67,7 +71,7 @@ export function productsRouter(db: Db): Router {
     const limit = parseLimit(req.query.limit, 20, 100);
     const offset = parseOffset(req.query.offset, 0);
     const items = await db.query<ProductRow>(
-      'SELECT * FROM products ORDER BY id ASC LIMIT ? OFFSET ?',
+      `SELECT ${PRODUCT_COLUMNS} FROM products ORDER BY id ASC LIMIT ? OFFSET ?`,
       [limit, offset],
     );
     res.status(200).json({ items, limit, offset });
@@ -76,7 +80,10 @@ export function productsRouter(db: Db): Router {
   router.get('/:id', async (req, res) => {
     const id = parseId(req.params.id);
     if (id === null) throw httpError(404, 'Product not found');
-    const product = await db.get<ProductRow>('SELECT * FROM products WHERE id = ?', [id]);
+    const product = await db.get<ProductRow>(
+      `SELECT ${PRODUCT_COLUMNS} FROM products WHERE id = ?`,
+      [id],
+    );
     if (!product) throw httpError(404, 'Product not found');
     res.status(200).json(product);
   });
@@ -139,23 +146,17 @@ export function productsRouter(db: Db): Router {
 
     let updated: ProductRow | null;
     if (db.driver === 'mysql') {
-      const result = await db.execute(
+      await db.execute(
         'UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? WHERE id = ?',
         [name, description, priceCents, stock, status, id],
       );
-      if (result.changes === 0) throw httpError(404, 'Product not found');
-      updated = await db.get<ProductRow>('SELECT * FROM products WHERE id = ?', [id]);
-    } else if (db.driver === 'sqlite') {
-      // Single round-trip UPDATE ... RETURNING via writer (transaction/writeMutex).
-      updated = await db.transaction(async (tx) =>
-        tx.get<ProductRow>(
-          'UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? WHERE id = ? RETURNING *',
-          [name, description, priceCents, stock, status, id],
-        ),
+      updated = await db.get<ProductRow>(
+        `SELECT ${PRODUCT_COLUMNS} FROM products WHERE id = ?`,
+        [id],
       );
     } else {
-      updated = await db.get<ProductRow>(
-        'UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? WHERE id = ? RETURNING *',
+      updated = await db.executeGet<ProductRow>(
+        `UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? WHERE id = ? RETURNING ${PRODUCT_COLUMNS}`,
         [name, description, priceCents, stock, status, id],
       );
     }

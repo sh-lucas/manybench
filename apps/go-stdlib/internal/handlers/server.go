@@ -64,6 +64,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/orders", s.handleCreateOrder)
 	mux.HandleFunc("POST /api/orders/with-io", s.handleCreateOrderWithIO)
 	mux.HandleFunc("GET /api/reports/orders", s.handleReportOrders)
+	mux.HandleFunc("GET /api/reports/analytics", s.handleReportAnalytics)
+	mux.HandleFunc("GET /api/reports/top-products", s.handleReportTopProducts)
 	mux.HandleFunc("GET /api/exports/orders.csv", s.handleExportOrdersCSV)
 	mux.HandleFunc("POST /api/uploads", s.handleUpload)
 	mux.HandleFunc("DELETE /api/uploads/{id}", s.handleDeleteUpload)
@@ -102,6 +104,24 @@ func parseLimit(r *http.Request, def, max int) int {
 	v, err := strconv.Atoi(raw)
 	if err != nil || v <= 0 {
 		return def
+	}
+	if v > max {
+		return max
+	}
+	return v
+}
+
+func parseClampedLimit(r *http.Request, def, min, max int) int {
+	raw := r.URL.Query().Get("limit")
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return def
+	}
+	if v < min {
+		return min
 	}
 	if v > max {
 		return max

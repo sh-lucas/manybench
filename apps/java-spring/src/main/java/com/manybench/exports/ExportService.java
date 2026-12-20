@@ -1,8 +1,11 @@
 package com.manybench.exports;
 
+import com.manybench.config.DatabaseSettings;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -10,12 +13,14 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.sql.Timestamp;
 
 @Service
 public class ExportService {
+
+    private static final int POSTGRES_FETCH_SIZE = 1000;
 
     private static final String HEADER =
             "order_id,user_email,user_region,category_slug,product_sku,product_name,quantity,total_cents,status,created_at";
@@ -41,9 +46,17 @@ public class ExportService {
             """;
 
     private final JdbcTemplate jdbcTemplate;
+    private final boolean isMysql;
+    private final TransactionTemplate readOnlyTransaction;
 
-    public ExportService(JdbcTemplate jdbcTemplate) {
+    public ExportService(
+            JdbcTemplate jdbcTemplate,
+            DatabaseSettings settings,
+            PlatformTransactionManager transactionManager) {
         this.jdbcTemplate = jdbcTemplate;
+        this.isMysql = settings.driver().equals("mysql");
+        this.readOnlyTransaction = new TransactionTemplate(transactionManager);
+        this.readOnlyTransaction.setReadOnly(true);
     }
 
     public void streamOrdersCsv(int limit, OutputStream outputStream) throws IOException {
@@ -54,38 +67,61 @@ public class ExportService {
         writer.write(HEADER);
         writer.write('\n');
 
-        jdbcTemplate.query(EXPORT_SQL, new RowCallbackHandler() {
-            @Override
-            public void processRow(ResultSet rs) throws SQLException {
-                try {
-                    Timestamp createdAt = rs.getTimestamp("created_at");
-                    writer.write(csv(rs.getString("order_id")));
-                    writer.write(',');
-                    writer.write(csv(rs.getString("user_email")));
-                    writer.write(',');
-                    writer.write(csv(rs.getString("user_region")));
-                    writer.write(',');
-                    writer.write(csv(rs.getString("category_slug")));
-                    writer.write(',');
-                    writer.write(csv(rs.getString("product_sku")));
-                    writer.write(',');
-                    writer.write(csv(rs.getString("product_name")));
-                    writer.write(',');
-                    writer.write(csv(rs.getString("quantity")));
-                    writer.write(',');
-                    writer.write(csv(rs.getString("total_cents")));
-                    writer.write(',');
-                    writer.write(csv(rs.getString("status")));
-                    writer.write(',');
-                    writer.write(csv(createdAt == null ? "" : createdAt.toLocalDateTime().toString()));
-                    writer.write('\n');
-                } catch (IOException exception) {
-                    throw new UncheckedIOException(exception);
-                }
+        try {
+            if (isMysql) {
+                streamRows(limit, writer, true);
+            } else {
+                // pgjdbc requires autoCommit=false for server-side cursor fetching.
+                readOnlyTransaction.executeWithoutResult(status -> streamRows(limit, writer, false));
             }
-        }, limit);
+        } catch (UncheckedIOException exception) {
+            throw exception.getCause();
+        }
 
         writer.flush();
+    }
+
+    private void streamRows(int limit, BufferedWriter writer, boolean mysqlStreaming) {
+        jdbcTemplate.query(
+                con -> {
+                    PreparedStatement ps = con.prepareStatement(
+                            EXPORT_SQL,
+                            ResultSet.TYPE_FORWARD_ONLY,
+                            ResultSet.CONCUR_READ_ONLY);
+                    ps.setFetchSize(mysqlStreaming ? Integer.MIN_VALUE : POSTGRES_FETCH_SIZE);
+                    ps.setInt(1, limit);
+                    return ps;
+                },
+                (ResultSetExtractor<Void>) rs -> {
+                    try {
+                        while (rs.next()) {
+                            Timestamp createdAt = rs.getTimestamp(10);
+                            writer.write(Long.toString(rs.getLong(1)));
+                            writer.write(',');
+                            writer.write(csv(rs.getString(2)));
+                            writer.write(',');
+                            writer.write(csv(rs.getString(3)));
+                            writer.write(',');
+                            writer.write(csv(rs.getString(4)));
+                            writer.write(',');
+                            writer.write(csv(rs.getString(5)));
+                            writer.write(',');
+                            writer.write(csv(rs.getString(6)));
+                            writer.write(',');
+                            writer.write(Integer.toString(rs.getInt(7)));
+                            writer.write(',');
+                            writer.write(Integer.toString(rs.getInt(8)));
+                            writer.write(',');
+                            writer.write(csv(rs.getString(9)));
+                            writer.write(',');
+                            writer.write(csv(createdAt == null ? "" : createdAt.toLocalDateTime().toString()));
+                            writer.write('\n');
+                        }
+                    } catch (IOException exception) {
+                        throw new UncheckedIOException(exception);
+                    }
+                    return null;
+                });
     }
 
     private static String csv(String value) {

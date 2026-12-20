@@ -8,7 +8,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -21,27 +23,40 @@ var schemaFiles embed.FS
 
 // Options configures the database connection pools.
 type Options struct {
-	Driver       string
-	URL          string
-	MaxConns     int
-	BatchTx      bool
-	BatchMaxSize int
-	BatchMaxWait time.Duration
+	Driver               string
+	URL                  string
+	MaxConns             int
+	TLS                  bool
+	SQLiteSyncMode       string
+	SQLiteCacheKB        int
+	CheckpointIntervalMs int
+	SQLiteReadConns      int
+	BatchTx              bool
+	BatchMaxSize         int
+	BatchMaxWait         time.Duration
 }
 
 // DB owns the connection pool(s) used by the application. SQLite uses a
-// single-connection writer pool and a separate read pool; Postgres and MySQL
-// use a single shared pool.
+// single-connection writer pool, a separate read pool, and an optional
+// dedicated background checkpointer; Postgres and MySQL use a single shared pool.
 type DB struct {
 	Driver  string
 	Writer  *sql.DB
 	Reader  *sql.DB
 	Batcher *WriteBatcher
+
+	checkpointDB   *sql.DB
+	checkpointStop chan struct{}
+	checkpointWG   sync.WaitGroup
+	checkpointOnce sync.Once
 }
 
 const (
-	sqliteReaderMaxConns = 8
-	defaultMaxConns      = 25
+	defaultSQLiteReaderMaxConns = 8
+	defaultSQLiteCacheKB        = 16000
+	defaultSQLiteSyncMode       = "NORMAL"
+	defaultMaxConns             = 50
+	sqliteWALSizeLimitBytes     = 67108864
 )
 
 // Open opens the configured database, applies SQLite pragmas when applicable,
@@ -61,11 +76,11 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 	)
 	switch driver {
 	case "sqlite":
-		d, err = openSQLite(ctx, opts.URL, opts.BatchTx, opts.BatchMaxSize, opts.BatchMaxWait)
+		d, err = openSQLite(ctx, opts)
 	case "postgres":
-		d, err = openPostgres(ctx, opts.URL, opts.MaxConns)
+		d, err = openPostgres(ctx, opts.URL, opts.MaxConns, opts.TLS)
 	case "mysql":
-		d, err = openMySQL(ctx, opts.URL, opts.MaxConns)
+		d, err = openMySQL(ctx, opts.URL, opts.MaxConns, opts.TLS)
 	default:
 		return nil, fmt.Errorf("unsupported DB_DRIVER %q", opts.Driver)
 	}
@@ -80,8 +95,17 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 	return d, nil
 }
 
-func openSQLite(ctx context.Context, rawURL string, batchTx bool, batchMaxSize int, batchMaxWait time.Duration) (*DB, error) {
-	path, err := sqlitePath(rawURL)
+func normalizeSQLiteSyncMode(raw string) string {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "FULL":
+		return "FULL"
+	default:
+		return defaultSQLiteSyncMode
+	}
+}
+
+func openSQLite(ctx context.Context, opts Options) (*DB, error) {
+	path, err := sqlitePath(opts.URL)
 	if err != nil {
 		return nil, err
 	}
@@ -97,8 +121,18 @@ func openSQLite(ctx context.Context, rawURL string, batchTx bool, batchMaxSize i
 		}
 	}
 
-	writerDSN := sqliteDSN(path, true)
-	readerDSN := sqliteDSN(path, false)
+	syncMode := normalizeSQLiteSyncMode(opts.SQLiteSyncMode)
+	cacheKB := opts.SQLiteCacheKB
+	if cacheKB <= 0 {
+		cacheKB = defaultSQLiteCacheKB
+	}
+	readConns := opts.SQLiteReadConns
+	if readConns <= 0 {
+		readConns = defaultSQLiteReaderMaxConns
+	}
+
+	writerDSN := sqliteDSN(path, true, syncMode, cacheKB)
+	readerDSN := sqliteDSN(path, false, syncMode, cacheKB)
 
 	writer, err := sql.Open("sqlite", writerDSN)
 	if err != nil {
@@ -115,13 +149,15 @@ func openSQLite(ctx context.Context, rawURL string, batchTx bool, batchMaxSize i
 	// Apply the required tuning pragmas explicitly as well as via the DSN so
 	// every fresh SQLite connection receives them.
 	for _, pragma := range []string{
-		"PRAGMA journal_mode = WAL;",
-		"PRAGMA synchronous = NORMAL;",
 		"PRAGMA busy_timeout = 5000;",
+		"PRAGMA journal_mode = WAL;",
+		"PRAGMA synchronous = " + syncMode + ";",
 		"PRAGMA foreign_keys = ON;",
-		"PRAGMA cache_size = -32000;",
+		fmt.Sprintf("PRAGMA cache_size = -%d;", cacheKB),
 		"PRAGMA temp_store = MEMORY;",
 		"PRAGMA mmap_size = 1073741824;",
+		"PRAGMA wal_autocheckpoint = 0;",
+		fmt.Sprintf("PRAGMA journal_size_limit = %d;", sqliteWALSizeLimitBytes),
 	} {
 		if _, err := writer.ExecContext(ctx, pragma); err != nil {
 			_ = writer.Close()
@@ -134,8 +170,8 @@ func openSQLite(ctx context.Context, rawURL string, batchTx bool, batchMaxSize i
 		_ = writer.Close()
 		return nil, fmt.Errorf("open sqlite reader: %w", err)
 	}
-	reader.SetMaxOpenConns(sqliteReaderMaxConns)
-	reader.SetMaxIdleConns(sqliteReaderMaxConns)
+	reader.SetMaxOpenConns(readConns)
+	reader.SetMaxIdleConns(readConns)
 	if err := reader.PingContext(ctx); err != nil {
 		_ = reader.Close()
 		_ = writer.Close()
@@ -143,10 +179,48 @@ func openSQLite(ctx context.Context, rawURL string, batchTx bool, batchMaxSize i
 	}
 
 	d := &DB{Driver: "sqlite", Writer: writer, Reader: reader}
-	if batchTx {
-		d.Batcher = NewWriteBatcher(writer, batchMaxSize, batchMaxWait)
+	if opts.CheckpointIntervalMs > 0 && pathForDir != ":memory:" {
+		cpDSN := sqliteCheckpointerDSN(path)
+		cpDB, err := sql.Open("sqlite", cpDSN)
+		if err != nil {
+			_ = reader.Close()
+			_ = writer.Close()
+			return nil, fmt.Errorf("open sqlite checkpointer: %w", err)
+		}
+		cpDB.SetMaxOpenConns(1)
+		cpDB.SetMaxIdleConns(1)
+		if err := cpDB.PingContext(ctx); err != nil {
+			_ = cpDB.Close()
+			_ = reader.Close()
+			_ = writer.Close()
+			return nil, fmt.Errorf("ping sqlite checkpointer: %w", err)
+		}
+		d.checkpointDB = cpDB
+		d.checkpointStop = make(chan struct{})
+		interval := time.Duration(opts.CheckpointIntervalMs) * time.Millisecond
+		d.checkpointWG.Add(1)
+		go d.runCheckpointer(interval)
+	}
+	if opts.BatchTx {
+		d.Batcher = NewWriteBatcher(writer, opts.BatchMaxSize, opts.BatchMaxWait)
 	}
 	return d, nil
+}
+
+func (d *DB) runCheckpointer(interval time.Duration) {
+	defer d.checkpointWG.Done()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_, _ = d.checkpointDB.ExecContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)")
+			cancel()
+		case <-d.checkpointStop:
+			return
+		}
+	}
 }
 
 func sqlitePath(rawURL string) (string, error) {
@@ -169,20 +243,22 @@ func sqlitePath(rawURL string) (string, error) {
 	return raw, nil
 }
 
-func sqliteDSN(path string, immediateTx bool) string {
+func sqliteDSN(path string, immediateTx bool, syncMode string, cacheKB int) string {
 	base, rawQuery, _ := strings.Cut(path, "?")
 	q, err := url.ParseQuery(rawQuery)
 	if err != nil {
 		q = url.Values{}
 	}
 	for _, p := range []string{
-		"journal_mode(WAL)",
-		"synchronous(NORMAL)",
 		"busy_timeout(5000)",
+		"journal_mode(WAL)",
+		"synchronous(" + syncMode + ")",
 		"foreign_keys(ON)",
-		"cache_size(-32000)",
+		fmt.Sprintf("cache_size(-%d)", cacheKB),
 		"temp_store(MEMORY)",
 		"mmap_size(1073741824)",
+		"wal_autocheckpoint(0)",
+		fmt.Sprintf("journal_size_limit(%d)", sqliteWALSizeLimitBytes),
 	} {
 		q.Add("_pragma", p)
 	}
@@ -192,8 +268,37 @@ func sqliteDSN(path string, immediateTx bool) string {
 	return base + "?" + q.Encode()
 }
 
-func openPostgres(ctx context.Context, rawURL string, maxConns int) (*DB, error) {
-	db, err := sql.Open("pgx", rawURL)
+func sqliteCheckpointerDSN(path string) string {
+	base, rawQuery, _ := strings.Cut(path, "?")
+	q, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		q = url.Values{}
+	}
+	q.Add("_pragma", "busy_timeout(5000)")
+	return base + "?" + q.Encode()
+}
+
+func postgresURLWithTLS(rawURL string, dbTLS bool) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme == "" {
+		return rawURL
+	}
+	q := u.Query()
+	if q.Get("sslmode") != "" {
+		return rawURL
+	}
+	if dbTLS {
+		q.Set("sslmode", "require")
+	} else {
+		q.Set("sslmode", "disable")
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func openPostgres(ctx context.Context, rawURL string, maxConns int, dbTLS bool) (*DB, error) {
+	connURL := postgresURLWithTLS(rawURL, dbTLS)
+	db, err := sql.Open("pgx", connURL)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}
@@ -206,8 +311,8 @@ func openPostgres(ctx context.Context, rawURL string, maxConns int) (*DB, error)
 	return &DB{Driver: "postgres", Writer: db, Reader: db}, nil
 }
 
-func openMySQL(ctx context.Context, rawURL string, maxConns int) (*DB, error) {
-	dsn, err := mysqlURLToDSN(rawURL)
+func openMySQL(ctx context.Context, rawURL string, maxConns int, dbTLS bool) (*DB, error) {
+	dsn, err := mysqlURLToDSN(rawURL, dbTLS)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +329,7 @@ func openMySQL(ctx context.Context, rawURL string, maxConns int) (*DB, error) {
 	return &DB{Driver: "mysql", Writer: db, Reader: db}, nil
 }
 
-func mysqlURLToDSN(raw string) (string, error) {
+func mysqlURLToDSN(raw string, dbTLS bool) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", fmt.Errorf("empty mysql DATABASE_URL")
@@ -236,6 +341,14 @@ func mysqlURLToDSN(raw string) (string, error) {
 		}
 		cfg.ParseTime = true
 		cfg.Loc = time.UTC
+		cfg.InterpolateParams = true
+		if cfg.TLSConfig == "" {
+			if dbTLS {
+				cfg.TLSConfig = "skip-verify"
+			} else {
+				cfg.TLSConfig = "false"
+			}
+		}
 		return cfg.FormatDSN(), nil
 	}
 
@@ -257,13 +370,37 @@ func mysqlURLToDSN(raw string) (string, error) {
 	cfg.DBName = strings.TrimPrefix(u.Path, "/")
 	cfg.ParseTime = true
 	cfg.Loc = time.UTC
+	cfg.InterpolateParams = true
+	hasTLS := false
 	if q := u.Query(); len(q) > 0 {
-		cfg.Params = make(map[string]string, len(q))
 		for k, vals := range q {
-			if k == "parseTime" || k == "loc" || len(vals) == 0 {
+			if len(vals) == 0 {
 				continue
 			}
-			cfg.Params[k] = vals[len(vals)-1]
+			v := vals[len(vals)-1]
+			switch k {
+			case "parseTime", "loc":
+				continue
+			case "tls":
+				cfg.TLSConfig = v
+				hasTLS = true
+			case "interpolateParams":
+				if b, err := strconv.ParseBool(v); err == nil {
+					cfg.InterpolateParams = b
+				}
+			default:
+				if cfg.Params == nil {
+					cfg.Params = make(map[string]string, len(q))
+				}
+				cfg.Params[k] = v
+			}
+		}
+	}
+	if !hasTLS {
+		if dbTLS {
+			cfg.TLSConfig = "skip-verify"
+		} else {
+			cfg.TLSConfig = "false"
 		}
 	}
 	return cfg.FormatDSN(), nil
@@ -326,7 +463,7 @@ func (d *DB) TimeValue(t time.Time) any {
 	return t.UTC()
 }
 
-// Close closes all connection pools.
+// Close closes all connection pools and stops background workers.
 func (d *DB) Close() error {
 	if d == nil {
 		return nil
@@ -335,6 +472,17 @@ func (d *DB) Close() error {
 		d.Batcher.Close()
 	}
 	var firstErr error
+	if d.checkpointStop != nil {
+		d.checkpointOnce.Do(func() {
+			close(d.checkpointStop)
+			d.checkpointWG.Wait()
+		})
+	}
+	if d.checkpointDB != nil {
+		if err := d.checkpointDB.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
 	if d.Writer != nil {
 		if err := d.Writer.Close(); err != nil && firstErr == nil {
 			firstErr = err

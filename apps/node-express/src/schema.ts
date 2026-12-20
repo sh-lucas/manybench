@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_region ON users(region);
+CREATE INDEX IF NOT EXISTS idx_users_tier ON users(tier);
 
 CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -51,7 +52,8 @@ CREATE TRIGGER IF NOT EXISTS products_ad AFTER DELETE ON products BEGIN
     INSERT INTO products_fts(products_fts, rowid, name, description) VALUES('delete', old.id, old.name, old.description);
 END;
 
-CREATE TRIGGER IF NOT EXISTS products_au AFTER UPDATE ON products BEGIN
+CREATE TRIGGER IF NOT EXISTS products_au AFTER UPDATE OF name, description ON products
+WHEN old.name IS NOT new.name OR old.description IS NOT new.description BEGIN
     INSERT INTO products_fts(products_fts, rowid, name, description) VALUES('delete', old.id, old.name, old.description);
     INSERT INTO products_fts(rowid, name, description) VALUES (new.id, new.name, new.description);
 END;
@@ -101,6 +103,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_region ON users(region);
+CREATE INDEX IF NOT EXISTS idx_users_tier ON users(tier);
 
 CREATE TABLE IF NOT EXISTS products (
     id BIGSERIAL PRIMARY KEY,
@@ -111,12 +114,13 @@ CREATE TABLE IF NOT EXISTS products (
     price_cents INTEGER NOT NULL,
     stock INTEGER NOT NULL,
     status VARCHAR(32) NOT NULL DEFAULT 'active',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    search_tsv TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', name || ' ' || description)) STORED
 );
 
 CREATE INDEX IF NOT EXISTS idx_products_category_price ON products(category_id, price_cents DESC);
 CREATE INDEX IF NOT EXISTS idx_products_status ON products(status);
-CREATE INDEX IF NOT EXISTS idx_products_fts ON products USING GIN (to_tsvector('english', name || ' ' || description));
+CREATE INDEX IF NOT EXISTS idx_products_fts ON products USING GIN (search_tsv);
 
 CREATE TABLE IF NOT EXISTS orders (
     id BIGSERIAL PRIMARY KEY,
@@ -160,7 +164,8 @@ CREATE TABLE IF NOT EXISTS users (
     region VARCHAR(64) NOT NULL,
     tier VARCHAR(32) NOT NULL,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    INDEX idx_users_region (region)
+    INDEX idx_users_region (region),
+    INDEX idx_users_tier (tier)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS products (

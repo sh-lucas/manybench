@@ -1,4 +1,5 @@
 export type DbDriver = 'sqlite' | 'postgres' | 'mysql';
+export type SqliteSyncMode = 'NORMAL' | 'FULL';
 
 export interface AppConfig {
   port: number;
@@ -7,12 +8,34 @@ export interface AppConfig {
   uploadDir: string;
   mockIoUrl: string;
   dbMaxConns: number;
+  dbTls: boolean;
+  sqliteSyncMode: SqliteSyncMode;
+  sqliteCacheKb: number;
+  sqliteCheckpointIntervalMs: number;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
   if (!raw) return fallback;
   const parsed = Number.parseInt(raw, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw === '') return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+function parseBool(raw: string | undefined, fallback: boolean): boolean {
+  if (raw === undefined || raw === '') return fallback;
+  const value = raw.trim().toLowerCase();
+  if (value === 'true' || value === '1' || value === 'yes') return true;
+  if (value === 'false' || value === '0' || value === 'no') return false;
+  return fallback;
+}
+
+function parseSqliteSyncMode(raw: string | undefined): SqliteSyncMode {
+  return (raw ?? '').trim().toUpperCase() === 'FULL' ? 'FULL' : 'NORMAL';
 }
 
 function parseDbDriver(raw: string | undefined): DbDriver {
@@ -30,7 +53,11 @@ export function loadConfig(): AppConfig {
     databaseUrl: process.env.DATABASE_URL ?? 'sqlite:///data/manybench.db',
     uploadDir: process.env.UPLOAD_DIR ?? '/data/uploads',
     mockIoUrl: process.env.MOCK_IO_URL ?? 'http://mock-io:8081/authorize',
-    dbMaxConns: parsePositiveInt(process.env.DB_MAX_CONNS, 25),
+    dbMaxConns: parsePositiveInt(process.env.DB_MAX_CONNS, 50),
+    dbTls: parseBool(process.env.DB_TLS, false),
+    sqliteSyncMode: parseSqliteSyncMode(process.env.SQLITE_SYNC_MODE),
+    sqliteCacheKb: parsePositiveInt(process.env.SQLITE_CACHE_KB, 16000),
+    sqliteCheckpointIntervalMs: parseNonNegativeInt(process.env.SQLITE_CHECKPOINT_INTERVAL_MS, 5000),
   };
 }
 

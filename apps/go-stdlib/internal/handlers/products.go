@@ -287,25 +287,26 @@ func (s *Server) handleSearchProducts(w http.ResponseWriter, r *http.Request) {
 		ftsQuery := buildFTSQuery(tokens)
 		rows, err = s.db.Reader.QueryContext(
 			r.Context(),
-			`SELECT p.* FROM products_fts f JOIN products p ON p.id = f.rowid
+			`SELECT p.id, p.category_id, p.sku, p.name, p.description, p.price_cents, p.stock, p.status, p.created_at
+			 FROM products_fts f JOIN products p ON p.id = f.rowid
 			 WHERE products_fts MATCH ? ORDER BY bm25(products_fts) LIMIT ?`,
 			ftsQuery, limit,
 		)
 	case "postgres":
 		query := fmt.Sprintf(
-			`SELECT * FROM products
-			 WHERE to_tsvector('english', name || ' ' || description) @@ plainto_tsquery('english', %s)
-			 ORDER BY ts_rank(to_tsvector('english', name || ' ' || description), plainto_tsquery('english', %s)) DESC
+			`SELECT %s FROM products, plainto_tsquery('english', %s) AS q
+			 WHERE search_tsv @@ q
+			 ORDER BY ts_rank(search_tsv, q) DESC
 			 LIMIT %s`,
-			s.db.Placeholder(1), s.db.Placeholder(1), s.db.Placeholder(2),
+			productColumns, s.db.Placeholder(1), s.db.Placeholder(2),
 		)
 		rows, err = s.db.Reader.QueryContext(r.Context(), query, q, limit)
 	case "mysql":
 		query := fmt.Sprintf(
-			`SELECT * FROM products
+			`SELECT %s FROM products
 			 WHERE MATCH(name, description) AGAINST(%s IN NATURAL LANGUAGE MODE)
 			 LIMIT %s`,
-			s.db.Placeholder(1), s.db.Placeholder(2),
+			productColumns, s.db.Placeholder(1), s.db.Placeholder(2),
 		)
 		rows, err = s.db.Reader.QueryContext(r.Context(), query, q, limit)
 	default:

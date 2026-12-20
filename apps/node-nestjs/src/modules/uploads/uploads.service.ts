@@ -10,7 +10,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { formatDbTimestamp, type AppConfig } from '../../config/app-config';
-import { APP_CONFIG } from '../../database/database.service';
+import { APP_CONFIG, DatabaseService } from '../../database/database.service';
 import { MediaFile } from '../../database/entities/media-file.entity';
 
 export interface UploadResponse {
@@ -26,6 +26,7 @@ export class UploadsService {
   constructor(
     @InjectRepository(MediaFile)
     private readonly mediaRepo: Repository<MediaFile>,
+    private readonly databaseService: DatabaseService,
     @Inject(APP_CONFIG)
     private readonly config: AppConfig,
   ) {}
@@ -55,7 +56,10 @@ export class UploadsService {
       storagePath,
       createdAt: formatDbTimestamp(this.config.dbDriver),
     });
-    const saved = await this.mediaRepo.save(entity);
+    const saved =
+      this.config.dbDriver === 'sqlite'
+        ? await this.databaseService.runSqliteWriteExclusive(() => this.mediaRepo.save(entity))
+        : await this.mediaRepo.save(entity);
 
     return {
       id: Number(saved.id),
@@ -80,6 +84,10 @@ export class UploadsService {
       }
     }
 
-    await this.mediaRepo.delete({ id });
+    if (this.config.dbDriver === 'sqlite') {
+      await this.databaseService.runSqliteWriteExclusive(() => this.mediaRepo.delete({ id }));
+    } else {
+      await this.mediaRepo.delete({ id });
+    }
   }
 }

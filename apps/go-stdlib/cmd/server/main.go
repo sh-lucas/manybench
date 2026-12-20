@@ -22,11 +22,30 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-func parseMaxConns() int {
-	raw := envOr("DB_MAX_CONNS", "25")
+func parseIntEnv(key string, fallback int) int {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return fallback
+	}
 	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		return 25
+	if err != nil {
+		return fallback
+	}
+	return n
+}
+
+func parsePositiveIntEnv(key string, fallback int) int {
+	n := parseIntEnv(key, fallback)
+	if n <= 0 {
+		return fallback
+	}
+	return n
+}
+
+func parseNonNegativeIntEnv(key string, fallback int) int {
+	n := parseIntEnv(key, fallback)
+	if n < 0 {
+		return fallback
 	}
 	return n
 }
@@ -38,18 +57,29 @@ func main() {
 	uploadDir := envOr("UPLOAD_DIR", "/data/uploads")
 	mockIOURL := envOr("MOCK_IO_URL", "http://mock-io:8081/authorize")
 
+	dbTLS := envOr("DB_TLS", "false") == "true"
+	sqliteSyncMode := envOr("SQLITE_SYNC_MODE", "NORMAL")
+	sqliteCacheKB := parsePositiveIntEnv("SQLITE_CACHE_KB", 16000)
+	sqliteCheckpointIntervalMs := parseNonNegativeIntEnv("SQLITE_CHECKPOINT_INTERVAL_MS", 5000)
+	sqliteReadConns := parsePositiveIntEnv("SQLITE_READ_CONNS", 8)
+
 	batchTx := envOr("SQLITE_BATCH_TX", "false") == "true"
-	batchMaxSize, _ := strconv.Atoi(envOr("SQLITE_BATCH_MAX_SIZE", "32"))
-	batchMaxWaitUs, _ := strconv.Atoi(envOr("SQLITE_BATCH_MAX_WAIT_US", "1000"))
+	batchMaxSize := parsePositiveIntEnv("SQLITE_BATCH_MAX_SIZE", 32)
+	batchMaxWaitUs := parsePositiveIntEnv("SQLITE_BATCH_MAX_WAIT_US", 1000)
 
 	startupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	database, err := db.Open(startupCtx, db.Options{
-		Driver:       driver,
-		URL:          databaseURL,
-		MaxConns:     parseMaxConns(),
-		BatchTx:      batchTx,
-		BatchMaxSize: batchMaxSize,
-		BatchMaxWait: time.Duration(batchMaxWaitUs) * time.Microsecond,
+		Driver:               driver,
+		URL:                  databaseURL,
+		MaxConns:             parsePositiveIntEnv("DB_MAX_CONNS", 50),
+		TLS:                  dbTLS,
+		SQLiteSyncMode:       sqliteSyncMode,
+		SQLiteCacheKB:        sqliteCacheKB,
+		CheckpointIntervalMs: sqliteCheckpointIntervalMs,
+		SQLiteReadConns:      sqliteReadConns,
+		BatchTx:              batchTx,
+		BatchMaxSize:         batchMaxSize,
+		BatchMaxWait:         time.Duration(batchMaxWaitUs) * time.Microsecond,
 	})
 	cancel()
 	if err != nil {

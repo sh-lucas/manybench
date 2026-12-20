@@ -37,7 +37,6 @@ public class UploadService {
         this.uploadDir = Path.of(uploadDir).toAbsolutePath().normalize();
     }
 
-    @Transactional
     public MediaFile store(byte[] bytes, String filename, String contentType) {
         if (bytes.length > MAX_UPLOAD_BYTES) {
             throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "upload exceeds 10MB");
@@ -55,22 +54,34 @@ public class UploadService {
             safeContentType = safeContentType.substring(0, 128);
         }
 
+        // Compute SHA-256 and persist file bytes before acquiring a DB connection.
+        String sha256 = sha256Hex(bytes);
+        Path target;
         try {
             Files.createDirectories(uploadDir);
             String uniqueId = UUID.randomUUID().toString().replace("-", "");
-            Path target = uploadDir.resolve(uniqueId + ".bin");
+            target = uploadDir.resolve(uniqueId + ".bin");
             Files.write(target, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-
-            MediaFile mediaFile = new MediaFile();
-            mediaFile.setFilename(safeFilename);
-            mediaFile.setContentType(safeContentType);
-            mediaFile.setSizeBytes((long) bytes.length);
-            mediaFile.setSha256(sha256Hex(bytes));
-            mediaFile.setStoragePath(target.toString());
-            mediaFile.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
-            return repository.save(mediaFile);
         } catch (IOException exception) {
             throw new UncheckedIOException("failed to store uploaded file", exception);
+        }
+
+        MediaFile mediaFile = new MediaFile();
+        mediaFile.setFilename(safeFilename);
+        mediaFile.setContentType(safeContentType);
+        mediaFile.setSizeBytes((long) bytes.length);
+        mediaFile.setSha256(sha256);
+        mediaFile.setStoragePath(target.toString());
+        mediaFile.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
+        try {
+            return repository.save(mediaFile);
+        } catch (RuntimeException exception) {
+            try {
+                Files.deleteIfExists(target);
+            } catch (IOException deleteException) {
+                log.warn("failed to clean up upload file {} after DB error: {}", target, deleteException.getMessage());
+            }
+            throw exception;
         }
     }
 

@@ -80,6 +80,32 @@ type ReportOrder struct {
 	CategoryName      string `json:"category_name"`
 }
 
+// AnalyticsCategory is one row of GET /api/reports/analytics.
+type AnalyticsCategory struct {
+	CategoryID        int64  `json:"category_id"`
+	CategorySlug      string `json:"category_slug"`
+	CategoryName      string `json:"category_name"`
+	OrderCount        int64  `json:"order_count"`
+	TotalUnits        int64  `json:"total_units"`
+	TotalRevenueCents int64  `json:"total_revenue_cents"`
+	AvgOrderCents     int64  `json:"avg_order_cents"`
+	UniqueBuyers      int64  `json:"unique_buyers"`
+}
+
+// TopProduct is one row of GET /api/reports/top-products.
+type TopProduct struct {
+	ProductID         int64   `json:"product_id"`
+	ProductSKU        string  `json:"product_sku"`
+	ProductName       string  `json:"product_name"`
+	CategoryID        int64   `json:"category_id"`
+	CategorySlug      string  `json:"category_slug"`
+	OrderCount        int64   `json:"order_count"`
+	TotalUnits        int64   `json:"total_units"`
+	TotalRevenueCents int64   `json:"total_revenue_cents"`
+	CategoryRank      int64   `json:"category_rank"`
+	CategorySharePct  float64 `json:"category_share_pct"`
+}
+
 // UploadResult is the response body for POST /api/uploads.
 type UploadResult struct {
 	ID          int64  `json:"id"`

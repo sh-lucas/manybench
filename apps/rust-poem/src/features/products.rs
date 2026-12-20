@@ -206,9 +206,9 @@ pub async fn search_products(
         DbPool::Postgres(pool) => {
             let rows = sqlx::query(
                 "SELECT id, category_id, sku, name, description, price_cents, stock, status, created_at \
-                 FROM products \
-                 WHERE to_tsvector('english', name || ' ' || description) @@ plainto_tsquery('english', $1) \
-                 ORDER BY ts_rank(to_tsvector('english', name || ' ' || description), plainto_tsquery('english', $1)) DESC \
+                 FROM products, plainto_tsquery('english', $1) AS q \
+                 WHERE search_tsv @@ q \
+                 ORDER BY ts_rank(search_tsv, q) DESC \
                  LIMIT $2",
             )
             .bind(trimmed)
@@ -376,7 +376,7 @@ pub async fn update_product(
             product_from_pg(&row)
         }
         DbPool::MySql(pool) => {
-            let res = sqlx::query(
+            sqlx::query(
                 "UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? \
                  WHERE id = ?",
             )
@@ -389,17 +389,14 @@ pub async fn update_product(
             .execute(pool)
             .await?;
 
-            if res.rows_affected() == 0 {
-                return Err(AppError::NotFound("product not found".to_string()));
-            }
-
             let row = sqlx::query(
                 "SELECT id, category_id, sku, name, description, price_cents, stock, status, created_at \
                  FROM products WHERE id = ?",
             )
             .bind(id)
-            .fetch_one(pool)
-            .await?;
+            .fetch_optional(pool)
+            .await?
+            .ok_or_else(|| AppError::NotFound("product not found".to_string()))?;
             product_from_mysql(&row)
         }
     };

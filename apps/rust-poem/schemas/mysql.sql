@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS users (
     region VARCHAR(64) NOT NULL,
     tier VARCHAR(32) NOT NULL,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    INDEX idx_users_region (region)
+    INDEX idx_users_region (region),
+    INDEX idx_users_tier (tier)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS products (

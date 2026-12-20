@@ -1,6 +1,11 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { ReportsService, type OrderReportItem } from './reports.service';
+import {
+  ReportsService,
+  type AnalyticsCategoryItem,
+  type OrderReportItem,
+  type TopProductItem,
+} from './reports.service';
 
 @ApiTags('reports')
 @Controller('api/reports')
@@ -27,5 +32,31 @@ export class ReportsController {
       limit,
       offset,
     });
+  }
+
+  @Get('analytics')
+  getAnalyticsReport(
+    @Query('region') region?: string,
+    @Query('status') status?: string,
+  ): Promise<{
+    region: string;
+    status: string;
+    categories: AnalyticsCategoryItem[];
+    count: number;
+  }> {
+    return this.reportsService.getAnalyticsReport({ region, status });
+  }
+
+  @Get('top-products')
+  getTopProducts(
+    @Query('tier') tier?: string,
+    @Query('limit') limit?: string,
+  ): Promise<{
+    tier: string;
+    limit: number;
+    items: TopProductItem[];
+    count: number;
+  }> {
+    return this.reportsService.getTopProducts({ tier, limit });
   }
 }

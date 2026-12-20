@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { DataSource } from 'typeorm';
-import type { DbDriver } from '../config/app-config';
+import type { AppConfig, DbDriver } from '../config/app-config';
 
 interface SqliteNativeConnection {
   exec: (sql: string) => void;
@@ -30,15 +30,20 @@ export function resolveSchemaPath(driver: DbDriver): string {
   throw new Error(`Schema file not found for driver "${driver}". Checked: ${candidates.join(', ')}`);
 }
 
-export async function applySqlitePragmas(dataSource: DataSource): Promise<void> {
+export async function applySqlitePragmas(
+  dataSource: DataSource,
+  config: Pick<AppConfig, 'sqliteSyncMode' | 'sqliteCacheKb'>,
+): Promise<void> {
   const db = getSqliteNativeConnection(dataSource);
   db.pragma('journal_mode = WAL');
-  db.pragma('synchronous = NORMAL');
+  db.pragma(`synchronous = ${config.sqliteSyncMode}`);
   db.pragma('busy_timeout = 5000');
   db.pragma('foreign_keys = ON');
-  db.pragma('cache_size = -32000');
+  db.pragma(`cache_size = -${config.sqliteCacheKb}`);
   db.pragma('temp_store = MEMORY');
   db.pragma('mmap_size = 1073741824');
+  db.pragma('wal_autocheckpoint = 0');
+  db.pragma('journal_size_limit = 67108864');
 }
 
 export async function runSchemaMigration(dataSource: DataSource, driver: DbDriver): Promise<void> {

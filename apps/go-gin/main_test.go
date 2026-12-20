@@ -14,6 +14,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 type testEnv struct {
@@ -49,12 +52,16 @@ func newTestEnv(t *testing.T) *testEnv {
 	}))
 
 	app, err := newApp(config{
-		Port:        "0",
-		Driver:      "sqlite",
-		DatabaseURL: "sqlite://" + dbPath,
-		UploadDir:   uploadDir,
-		MockIOURL:   env.mockServer.URL + "/authorize",
-		DBMaxConns:  25,
+		Port:                       "0",
+		Driver:                     "sqlite",
+		DatabaseURL:                "sqlite://" + dbPath,
+		UploadDir:                  uploadDir,
+		MockIOURL:                  env.mockServer.URL + "/authorize",
+		DBMaxConns:                 50,
+		SQLiteSyncMode:             "NORMAL",
+		SQLiteCacheKB:              16000,
+		SQLiteCheckpointIntervalMs: 25,
+		SQLiteReadConns:            8,
 	})
 	if err != nil {
 		env.mockServer.Close()
@@ -407,6 +414,101 @@ func TestOrderReport(t *testing.T) {
 	}
 }
 
+func TestAnalyticsAndTopProductsReports(t *testing.T) {
+	env := newTestEnv(t)
+	for _, q := range []string{
+		`INSERT INTO users (id, email, name, region, tier, created_at) VALUES
+			(3, 'ent1@example.test', 'Ent 1', 'us-east', 'enterprise', '2026-01-01T00:00:00Z'),
+			(4, 'ent2@example.test', 'Ent 2', 'us-east', 'enterprise', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO orders (id, user_id, product_id, quantity, total_cents, status, notes, created_at) VALUES
+			(5, 3, 1, 2, 2000, 'confirmed', 'ent-1', '2026-01-06T00:00:00Z'),
+			(6, 4, 2, 2, 1000, 'shipped',   'ent-2', '2026-01-07T00:00:00Z'),
+			(7, 3, 3, 3, 3000, 'confirmed', 'ent-3', '2026-01-08T00:00:00Z'),
+			(8, 3, 3, 1, 9999, 'cancelled', 'ent-4', '2026-01-09T00:00:00Z')`,
+	} {
+		if _, err := env.app.writeDB().ExecContext(t.Context(), q); err != nil {
+			t.Fatalf("seed analytics: %v", err)
+		}
+	}
+
+	// Default analytics: region=us-east, status=confirmed.
+	// Electronics: orders 1(u1,2,2000), 3(u1,3,1500), 5(u3,2,2000) -> count=3, units=7, rev=5500, avg=1833, buyers=2
+	// Books: order 7(u3,3,3000) -> count=1, units=3, rev=3000, avg=3000, buyers=1
+	rr := env.do(t, http.MethodGet, "/api/reports/analytics", "", nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("analytics status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var analytics struct {
+		Region     string              `json:"region"`
+		Status     string              `json:"status"`
+		Categories []AnalyticsCategory `json:"categories"`
+		Count      int                 `json:"count"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &analytics); err != nil {
+		t.Fatalf("analytics decode: %v", err)
+	}
+	if analytics.Region != "us-east" || analytics.Status != "confirmed" || analytics.Count != 2 {
+		t.Fatalf("unexpected analytics envelope: %+v", analytics)
+	}
+	c0 := analytics.Categories[0]
+	if c0.CategoryID != 1 || c0.OrderCount != 3 || c0.TotalUnits != 7 || c0.TotalRevenueCents != 5500 ||
+		c0.AvgOrderCents != 1833 || c0.UniqueBuyers != 2 {
+		t.Fatalf("unexpected electronics category: %+v", c0)
+	}
+	c1 := analytics.Categories[1]
+	if c1.CategoryID != 2 || c1.TotalRevenueCents != 3000 || c1.AvgOrderCents != 3000 || c1.UniqueBuyers != 1 {
+		t.Fatalf("unexpected books category: %+v", c1)
+	}
+
+	rr = env.do(t, http.MethodGet, "/api/reports/analytics?region=none&status=confirmed", "", nil, nil)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"categories":[]`) {
+		t.Fatalf("expected empty categories array, status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	// Default top-products: tier=enterprise, limit=20.
+	// Product 3 (cat 2): 3000 (rank 1, share 100%)
+	// Product 1 (cat 1): 2000 (rank 1, share 66.67%)
+	// Product 2 (cat 1): 1000 (rank 2, share 33.33%)
+	rr = env.do(t, http.MethodGet, "/api/reports/top-products", "", nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("top-products status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var top struct {
+		Tier  string       `json:"tier"`
+		Limit int          `json:"limit"`
+		Items []TopProduct `json:"items"`
+		Count int          `json:"count"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &top); err != nil {
+		t.Fatalf("top-products decode: %v", err)
+	}
+	if top.Tier != "enterprise" || top.Limit != 20 || top.Count != 3 {
+		t.Fatalf("unexpected top-products envelope: %+v", top)
+	}
+	if top.Items[0].ProductID != 3 || top.Items[0].CategoryRank != 1 || top.Items[0].CategorySharePct != 100 {
+		t.Fatalf("unexpected top[0]: %+v", top.Items[0])
+	}
+	if top.Items[1].ProductID != 1 || top.Items[1].CategoryRank != 1 || top.Items[1].CategorySharePct != 66.67 {
+		t.Fatalf("unexpected top[1]: %+v", top.Items[1])
+	}
+	if top.Items[2].ProductID != 2 || top.Items[2].CategoryRank != 2 || top.Items[2].CategorySharePct != 33.33 {
+		t.Fatalf("unexpected top[2]: %+v", top.Items[2])
+	}
+
+	rr = env.do(t, http.MethodGet, "/api/reports/top-products?tier=enterprise&limit=0", "", nil, nil)
+	if err := json.Unmarshal(rr.Body.Bytes(), &top); err != nil || top.Limit != 1 || top.Count != 1 {
+		t.Fatalf("expected limit clamped to 1, err=%v top=%+v", err, top)
+	}
+	rr = env.do(t, http.MethodGet, "/api/reports/top-products?tier=enterprise&limit=500", "", nil, nil)
+	if err := json.Unmarshal(rr.Body.Bytes(), &top); err != nil || top.Limit != 100 {
+		t.Fatalf("expected limit clamped to 100, err=%v top=%+v", err, top)
+	}
+	rr = env.do(t, http.MethodGet, "/api/reports/top-products?tier=none", "", nil, nil)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"items":[]`) {
+		t.Fatalf("expected empty items array, status=%d body=%s", rr.Code, rr.Body.String())
+	}
+}
+
 func TestCSVExport(t *testing.T) {
 	env := newTestEnv(t)
 	rr := env.do(t, http.MethodGet, "/api/exports/orders.csv?limit=10", "", nil, nil)
@@ -550,6 +652,77 @@ func TestSQLitePragmasAndPools(t *testing.T) {
 	var tempStore int
 	if err := env.app.readDB().QueryRow("PRAGMA temp_store").Scan(&tempStore); err != nil || tempStore != 2 {
 		t.Fatalf("temp_store=%d err=%v", tempStore, err)
+	}
+	var cacheSize int
+	if err := env.app.readDB().QueryRow("PRAGMA cache_size").Scan(&cacheSize); err != nil || cacheSize != -16000 {
+		t.Fatalf("cache_size=%d err=%v", cacheSize, err)
+	}
+	var walAuto int
+	if err := env.app.writeDB().QueryRow("PRAGMA wal_autocheckpoint").Scan(&walAuto); err != nil || walAuto != 0 {
+		t.Fatalf("wal_autocheckpoint=%d err=%v", walAuto, err)
+	}
+	var journalLimit int
+	if err := env.app.writeDB().QueryRow("PRAGMA journal_size_limit").Scan(&journalLimit); err != nil || journalLimit != sqliteWALSizeLimitBytes {
+		t.Fatalf("journal_size_limit=%d err=%v", journalLimit, err)
+	}
+	if env.app.checkpointDB == nil {
+		t.Fatal("expected dedicated checkpointer DB")
+	}
+	var idxCount int
+	if err := env.app.readDB().QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_users_tier'").Scan(&idxCount); err != nil || idxCount != 1 {
+		t.Fatalf("idx_users_tier count=%d err=%v", idxCount, err)
+	}
+}
+
+func TestMySQLAndPostgresDSNConfig(t *testing.T) {
+	dsn, err := mysqlURLToDSN("mysql://u:p@mysql:3306/mb", false)
+	if err != nil {
+		t.Fatalf("mysqlURLToDSN(false): %v", err)
+	}
+	if strings.Contains(dsn, "multiStatements") {
+		t.Fatalf("unexpected multiStatements in runtime DSN: %s", dsn)
+	}
+	cfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		t.Fatalf("ParseDSN: %v", err)
+	}
+	if !cfg.InterpolateParams || !cfg.ParseTime || cfg.Loc != time.UTC || cfg.TLSConfig != "false" {
+		t.Fatalf("unexpected mysql cfg: %+v", cfg)
+	}
+
+	dsnTLS, err := mysqlURLToDSN("mysql://u:p@mysql:3306/mb", true)
+	if err != nil {
+		t.Fatalf("mysqlURLToDSN(true): %v", err)
+	}
+	cfgTLS, err := mysql.ParseDSN(dsnTLS)
+	if err != nil {
+		t.Fatalf("ParseDSN(true): %v", err)
+	}
+	if cfgTLS.TLSConfig != "skip-verify" || !cfgTLS.InterpolateParams {
+		t.Fatalf("unexpected mysql tls cfg: %+v", cfgTLS)
+	}
+
+	if got := postgresURLWithTLS("postgres://u:p@pg:5432/mb", false); !strings.Contains(got, "sslmode=disable") {
+		t.Fatalf("expected sslmode=disable, got %s", got)
+	}
+	if got := postgresURLWithTLS("postgres://u:p@pg:5432/mb", true); !strings.Contains(got, "sslmode=require") {
+		t.Fatalf("expected sslmode=require, got %s", got)
+	}
+}
+
+func TestFlexTimeFastPath(t *testing.T) {
+	var ft flexTime
+	if err := ft.Scan("2026-03-15T12:34:56Z"); err != nil {
+		t.Fatalf("scan fast-path: %v", err)
+	}
+	if ft.String() != "2026-03-15T12:34:56Z" {
+		t.Fatalf("got %q", ft.String())
+	}
+	if err := ft.Scan("2026-03-15 12:34:56"); err != nil {
+		t.Fatalf("scan fallback: %v", err)
+	}
+	if ft.String() != "2026-03-15T12:34:56Z" {
+		t.Fatalf("fallback got %q", ft.String())
 	}
 }
 

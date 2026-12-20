@@ -19,27 +19,40 @@ import (
 	"time"
 )
 
+type BucketReport struct {
+	TotalReqs     int64   `json:"total_reqs"`
+	SuccessReqs   int64   `json:"success_reqs"`
+	ErrorReqs     int64   `json:"error_reqs"`
+	RPS           float64 `json:"rps"`
+	SuccessRPS    float64 `json:"success_rps"`
+	LatencyMsMean float64 `json:"latency_ms_mean"`
+	LatencyMsP50  float64 `json:"latency_ms_p50"`
+	LatencyMsP95  float64 `json:"latency_ms_p95"`
+	LatencyMsP99  float64 `json:"latency_ms_p99"`
+}
+
 type Report struct {
-	Scenario      string         `json:"scenario"`
-	TargetURL     string         `json:"target_url"`
-	Concurrency   int            `json:"concurrency"`
-	WarmupSec     float64        `json:"warmup_sec"`
-	DurationSec   float64        `json:"duration_sec"`
-	TotalReqs     int64          `json:"total_reqs"`
-	SuccessReqs   int64          `json:"success_reqs"`
-	ErrorReqs     int64          `json:"error_reqs"`
-	StatusCounts  map[int]int64  `json:"status_counts"`
-	RPS           float64        `json:"rps"`
-	SuccessRPS    float64        `json:"success_rps"`
-	BytesRead     int64          `json:"bytes_read"`
-	MBPerSec      float64        `json:"mb_per_sec"`
-	LatencyMsMean float64        `json:"latency_ms_mean"`
-	LatencyMsP50  float64        `json:"latency_ms_p50"`
-	LatencyMsP90  float64        `json:"latency_ms_p90"`
-	LatencyMsP95  float64        `json:"latency_ms_p95"`
-	LatencyMsP99  float64        `json:"latency_ms_p99"`
-	LatencyMsMax  float64        `json:"latency_ms_max"`
-	SampleError   string         `json:"sample_error,omitempty"`
+	Scenario      string                  `json:"scenario"`
+	TargetURL     string                  `json:"target_url"`
+	Concurrency   int                     `json:"concurrency"`
+	WarmupSec     float64                 `json:"warmup_sec"`
+	DurationSec   float64                 `json:"duration_sec"`
+	TotalReqs     int64                   `json:"total_reqs"`
+	SuccessReqs   int64                   `json:"success_reqs"`
+	ErrorReqs     int64                   `json:"error_reqs"`
+	StatusCounts  map[int]int64           `json:"status_counts"`
+	RPS           float64                 `json:"rps"`
+	SuccessRPS    float64                 `json:"success_rps"`
+	BytesRead     int64                   `json:"bytes_read"`
+	MBPerSec      float64                 `json:"mb_per_sec"`
+	LatencyMsMean float64                 `json:"latency_ms_mean"`
+	LatencyMsP50  float64                 `json:"latency_ms_p50"`
+	LatencyMsP90  float64                 `json:"latency_ms_p90"`
+	LatencyMsP95  float64                 `json:"latency_ms_p95"`
+	LatencyMsP99  float64                 `json:"latency_ms_p99"`
+	LatencyMsMax  float64                 `json:"latency_ms_max"`
+	Breakdown     map[string]BucketReport `json:"breakdown,omitempty"`
+	SampleError   string                  `json:"sample_error,omitempty"`
 }
 
 var (
@@ -50,6 +63,7 @@ var (
 		"precision controller", "carbon stand", "optical scanner",
 	}
 	regions = []string{"us-east", "us-west", "eu-west", "sa-east", "ap-south"}
+	tiers   = []string{"free", "pro", "enterprise"}
 	cats    = []string{"electronics", "books", "home", "sports", "clothing", "toys", "garden", "automotive", "music", "office"}
 )
 
@@ -93,8 +107,9 @@ func main() {
 	var writeCounter atomic.Uint64
 	runTag := time.Now().UnixNano()
 
-	makeReq := func(rng *rand.Rand) (*http.Request, error) {
+	makeReq := func(rng *rand.Rand) (*http.Request, string, error) {
 		var req *http.Request
+		var bucket string
 		var err error
 		switch *scenario {
 		case "crud_read":
@@ -133,6 +148,12 @@ func main() {
 			reg := regions[rng.Intn(len(regions))]
 			cat := cats[rng.Intn(len(cats))]
 			req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/reports/orders?region=%s&category_slug=%s&status=confirmed&limit=50&offset=0", *baseURL, reg, cat), nil)
+		case "analytics_report":
+			reg := regions[rng.Intn(len(regions))]
+			req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/reports/analytics?region=%s&status=confirmed", *baseURL, reg), nil)
+		case "top_products":
+			tier := tiers[rng.Intn(len(tiers))]
+			req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/reports/top-products?tier=%s&limit=20", *baseURL, tier), nil)
 		case "csv_export":
 			req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/exports/orders.csv?limit=%d", *baseURL, *csvLimit), nil)
 		case "image_upload":
@@ -150,16 +171,73 @@ func main() {
 			if err == nil {
 				req.Header.Set("Content-Type", "application/json")
 			}
+		case "mixed_workload":
+			// 70% reads (45% small + 25% complex), 20% writes (14% orders + 6% product insert), 10% updates
+			roll := rng.Intn(100)
+			switch {
+			case roll < 30:
+				bucket = "read_small"
+				id := 1 + rng.Intn(10000)
+				req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/products/%d", *baseURL, id), nil)
+			case roll < 45:
+				bucket = "read_small"
+				off := rng.Intn(500) * 20
+				req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/products?limit=20&offset=%d", *baseURL, off), nil)
+			case roll < 55:
+				bucket = "read_complex"
+				q := searchTerms[rng.Intn(len(searchTerms))]
+				req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/products/search?q=%s&limit=20", *baseURL, urlQueryEscape(q)), nil)
+			case roll < 63:
+				bucket = "read_complex"
+				reg := regions[rng.Intn(len(regions))]
+				cat := cats[rng.Intn(len(cats))]
+				req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/reports/orders?region=%s&category_slug=%s&status=confirmed&limit=50&offset=0", *baseURL, reg, cat), nil)
+			case roll < 67:
+				bucket = "read_complex"
+				reg := regions[rng.Intn(len(regions))]
+				req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/reports/analytics?region=%s&status=confirmed", *baseURL, reg), nil)
+			case roll < 70:
+				bucket = "read_complex"
+				tier := tiers[rng.Intn(len(tiers))]
+				req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/reports/top-products?tier=%s&limit=20", *baseURL, tier), nil)
+			case roll < 84:
+				bucket = "write"
+				uid := 1 + rng.Intn(5000)
+				pid := 1 + rng.Intn(10000)
+				body := fmt.Sprintf(`{"user_id":%d,"product_id":%d,"quantity":1,"notes":"mixed-bench"}`, uid, pid)
+				req, err = http.NewRequest("POST", *baseURL+"/api/orders", bytes.NewBufferString(body))
+				if err == nil {
+					req.Header.Set("Content-Type", "application/json")
+				}
+			case roll < 90:
+				bucket = "write"
+				seq := writeCounter.Add(1)
+				body := fmt.Sprintf(`{"category_id":%d,"sku":"MIX-%d-%d","name":"Mixed Widget %d","description":"Precision wireless mixed workload item","price_cents":4999,"stock":500,"status":"active"}`,
+					1+rng.Intn(50), runTag, seq, seq)
+				req, err = http.NewRequest("POST", *baseURL+"/api/products", bytes.NewBufferString(body))
+				if err == nil {
+					req.Header.Set("Content-Type", "application/json")
+				}
+			default:
+				bucket = "update"
+				id := 1 + rng.Intn(10000)
+				body := fmt.Sprintf(`{"name":"Updated Product %d","description":"Updated wireless ergonomic product","price_cents":%d,"stock":1000000,"status":"active"}`,
+					id, 1000+rng.Intn(50000))
+				req, err = http.NewRequest("PUT", fmt.Sprintf("%s/api/products/%d", *baseURL, id), bytes.NewBufferString(body))
+				if err == nil {
+					req.Header.Set("Content-Type", "application/json")
+				}
+			}
 		default:
-			return nil, fmt.Errorf("unknown scenario: %s", *scenario)
+			return nil, "", fmt.Errorf("unknown scenario: %s", *scenario)
 		}
 		if err != nil {
-			return nil, err
+			return nil, bucket, err
 		}
 		if *hostHeader != "" {
 			req.Host = *hostHeader
 		}
-		return req, nil
+		return req, bucket, nil
 	}
 
 	// Warmup phase
@@ -182,6 +260,33 @@ func main() {
 		mean = sum / float64(len(stats.latenciesMs))
 	}
 
+	var breakdown map[string]BucketReport
+	if len(stats.buckets) > 0 {
+		breakdown = make(map[string]BucketReport, len(stats.buckets))
+		for name, b := range stats.buckets {
+			sort.Float64s(b.latenciesMs)
+			bMean := 0.0
+			if len(b.latenciesMs) > 0 {
+				sum := 0.0
+				for _, v := range b.latenciesMs {
+					sum += v
+				}
+				bMean = sum / float64(len(b.latenciesMs))
+			}
+			breakdown[name] = BucketReport{
+				TotalReqs:     b.total,
+				SuccessReqs:   b.success,
+				ErrorReqs:     b.errors,
+				RPS:           round2(float64(b.total) / elapsed),
+				SuccessRPS:    round2(float64(b.success) / elapsed),
+				LatencyMsMean: round3(bMean),
+				LatencyMsP50:  round3(percentile(b.latenciesMs, 50)),
+				LatencyMsP95:  round3(percentile(b.latenciesMs, 95)),
+				LatencyMsP99:  round3(percentile(b.latenciesMs, 99)),
+			}
+		}
+	}
+
 	rep := Report{
 		Scenario:      *scenario,
 		TargetURL:     *baseURL,
@@ -202,6 +307,7 @@ func main() {
 		LatencyMsP95:  round3(percentile(stats.latenciesMs, 95)),
 		LatencyMsP99:  round3(percentile(stats.latenciesMs, 99)),
 		LatencyMsMax:  round3(percentile(stats.latenciesMs, 100)),
+		Breakdown:     breakdown,
 		SampleError:   stats.sampleErr,
 	}
 
@@ -215,6 +321,13 @@ func main() {
 	fmt.Println(string(out))
 }
 
+type bucketStats struct {
+	total       int64
+	success     int64
+	errors      int64
+	latenciesMs []float64
+}
+
 type phaseStats struct {
 	total        int64
 	success      int64
@@ -223,10 +336,11 @@ type phaseStats struct {
 	bytesRead    int64
 	statusCounts map[int]int64
 	latenciesMs  []float64
+	buckets      map[string]*bucketStats
 	sampleErr    string
 }
 
-func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq func(*rand.Rand) (*http.Request, error), collect bool) phaseStats {
+func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq func(*rand.Rand) (*http.Request, string, error), collect bool) phaseStats {
 	ctx, cancel := context.WithTimeout(context.Background(), dur)
 	defer cancel()
 
@@ -234,6 +348,7 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 	var mu sync.Mutex
 	agg := phaseStats{
 		statusCounts: make(map[int]int64),
+		buckets:      make(map[string]*bucketStats),
 	}
 
 	for w := 0; w < concurrency; w++ {
@@ -243,16 +358,29 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 			rng := rand.New(rand.NewSource(int64(1000+workerID) + time.Now().UnixNano()))
 			localLat := make([]float64, 0, 2048)
 			localStatus := make(map[int]int64)
+			localBuckets := make(map[string]*bucketStats)
 			var localTotal, localSuccess, localErrors, localCancelled, localBytes int64
 			var localErr string
+
+			getBucket := func(name string) *bucketStats {
+				b := localBuckets[name]
+				if b == nil {
+					b = &bucketStats{latenciesMs: make([]float64, 0, 512)}
+					localBuckets[name] = b
+				}
+				return b
+			}
 
 			for {
 				if ctx.Err() != nil {
 					break
 				}
-				req, err := makeReq(rng)
+				req, bucket, err := makeReq(rng)
 				if err != nil {
 					localErrors++
+					if bucket != "" {
+						getBucket(bucket).errors++
+					}
 					if localErr == "" {
 						localErr = err.Error()
 					}
@@ -268,6 +396,11 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 					}
 					localTotal++
 					localErrors++
+					if bucket != "" {
+						b := getBucket(bucket)
+						b.total++
+						b.errors++
+					}
 					if localErr == "" {
 						localErr = err.Error()
 					}
@@ -283,7 +416,8 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 				localTotal++
 				localBytes += n
 				localStatus[resp.StatusCode]++
-				if resp.StatusCode >= 200 && resp.StatusCode < 300 && readErr == nil {
+				ok := resp.StatusCode >= 200 && resp.StatusCode < 300 && readErr == nil
+				if ok {
 					localSuccess++
 				} else {
 					localErrors++
@@ -297,6 +431,16 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 				}
 				if collect {
 					localLat = append(localLat, dt)
+					if bucket != "" {
+						b := getBucket(bucket)
+						b.total++
+						if ok {
+							b.success++
+						} else {
+							b.errors++
+						}
+						b.latenciesMs = append(b.latenciesMs, dt)
+					}
 				}
 			}
 
@@ -311,6 +455,17 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 					agg.statusCounts[k] += v
 				}
 				agg.latenciesMs = append(agg.latenciesMs, localLat...)
+				for name, lb := range localBuckets {
+					ab := agg.buckets[name]
+					if ab == nil {
+						ab = &bucketStats{}
+						agg.buckets[name] = ab
+					}
+					ab.total += lb.total
+					ab.success += lb.success
+					ab.errors += lb.errors
+					ab.latenciesMs = append(ab.latenciesMs, lb.latenciesMs...)
+				}
 				if agg.sampleErr == "" && localErr != "" {
 					agg.sampleErr = localErr
 				}

@@ -125,28 +125,28 @@ pub async fn export_orders_csv(
                 while let Some(res) = rows.next().await {
                     match res {
                         Ok(row) => {
-                            let order_id: i64 = row.get("order_id");
-                            let user_email: String = row.get("user_email");
-                            let user_region: String = row.get("user_region");
-                            let category_slug: String = row.get("category_slug");
-                            let product_sku: String = row.get("product_sku");
-                            let product_name: String = row.get("product_name");
-                            let quantity: i32 = row.get("quantity");
-                            let total_cents: i32 = row.get("total_cents");
-                            let status: String = row.get("status");
-                            let created_at: String = row.get("created_at");
+                            let order_id: i64 = row.get(0);
+                            let user_email: &str = row.get(1);
+                            let user_region: &str = row.get(2);
+                            let category_slug: &str = row.get(3);
+                            let product_sku: &str = row.get(4);
+                            let product_name: &str = row.get(5);
+                            let quantity: i32 = row.get(6);
+                            let total_cents: i32 = row.get(7);
+                            let status: &str = row.get(8);
+                            let created_at: &str = row.get(9);
                             write_csv_row(
                                 &mut buf,
                                 order_id,
-                                &user_email,
-                                &user_region,
-                                &category_slug,
-                                &product_sku,
-                                &product_name,
+                                user_email,
+                                user_region,
+                                category_slug,
+                                product_sku,
+                                product_name,
                                 quantity,
                                 total_cents,
-                                &status,
-                                &created_at,
+                                status,
+                                created_at,
                             );
                             if buf.len() >= FLUSH_THRESHOLD && !flush_chunk(&tx, &mut buf).await {
                                 return;
@@ -187,28 +187,28 @@ pub async fn export_orders_csv(
                 while let Some(res) = rows.next().await {
                     match res {
                         Ok(row) => {
-                            let order_id: i64 = row.get("order_id");
-                            let user_email: String = row.get("user_email");
-                            let user_region: String = row.get("user_region");
-                            let category_slug: String = row.get("category_slug");
-                            let product_sku: String = row.get("product_sku");
-                            let product_name: String = row.get("product_name");
-                            let quantity: i32 = row.get("quantity");
-                            let total_cents: i32 = row.get("total_cents");
-                            let status: String = row.get("status");
-                            let created_at: DateTime<Utc> = row.get("created_at");
+                            let order_id: i64 = row.get(0);
+                            let user_email: &str = row.get(1);
+                            let user_region: &str = row.get(2);
+                            let category_slug: &str = row.get(3);
+                            let product_sku: &str = row.get(4);
+                            let product_name: &str = row.get(5);
+                            let quantity: i32 = row.get(6);
+                            let total_cents: i32 = row.get(7);
+                            let status: &str = row.get(8);
+                            let created_at: DateTime<Utc> = row.get(9);
                             let created_at_str = format_utc(created_at);
                             write_csv_row(
                                 &mut buf,
                                 order_id,
-                                &user_email,
-                                &user_region,
-                                &category_slug,
-                                &product_sku,
-                                &product_name,
+                                user_email,
+                                user_region,
+                                category_slug,
+                                product_sku,
+                                product_name,
                                 quantity,
                                 total_cents,
-                                &status,
+                                status,
                                 &created_at_str,
                             );
                             if buf.len() >= FLUSH_THRESHOLD && !flush_chunk(&tx, &mut buf).await {
@@ -250,28 +250,28 @@ pub async fn export_orders_csv(
                 while let Some(res) = rows.next().await {
                     match res {
                         Ok(row) => {
-                            let order_id: i64 = row.get("order_id");
-                            let user_email: String = row.get("user_email");
-                            let user_region: String = row.get("user_region");
-                            let category_slug: String = row.get("category_slug");
-                            let product_sku: String = row.get("product_sku");
-                            let product_name: String = row.get("product_name");
-                            let quantity: i32 = row.get("quantity");
-                            let total_cents: i32 = row.get("total_cents");
-                            let status: String = row.get("status");
-                            let created_at: NaiveDateTime = row.get("created_at");
+                            let order_id: i64 = row.get(0);
+                            let user_email: &str = row.get(1);
+                            let user_region: &str = row.get(2);
+                            let category_slug: &str = row.get(3);
+                            let product_sku: &str = row.get(4);
+                            let product_name: &str = row.get(5);
+                            let quantity: i32 = row.get(6);
+                            let total_cents: i32 = row.get(7);
+                            let status: &str = row.get(8);
+                            let created_at: NaiveDateTime = row.get(9);
                             let created_at_str = format_utc(created_at.and_utc());
                             write_csv_row(
                                 &mut buf,
                                 order_id,
-                                &user_email,
-                                &user_region,
-                                &category_slug,
-                                &product_sku,
-                                &product_name,
+                                user_email,
+                                user_region,
+                                category_slug,
+                                product_sku,
+                                product_name,
                                 quantity,
                                 total_cents,
-                                &status,
+                                status,
                                 &created_at_str,
                             );
                             if buf.len() >= FLUSH_THRESHOLD && !flush_chunk(&tx, &mut buf).await {

@@ -130,16 +130,37 @@ export function productsRouter(db: MongoDb): Router {
   router.put('/:id', async (req, res) => {
     const id = parseId(req.params.id);
     if (id === null) throw httpError(404, 'Product not found');
-    const existing = await products().findOne({ id }, { projection: PRODUCT_PROJECTION });
-    if (!existing) throw httpError(404, 'Product not found');
 
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const name = typeof b.name === 'string' ? b.name : existing.name;
-    const description = typeof b.description === 'string' ? b.description : existing.description;
-    const priceCents =
-      b.price_cents === undefined ? existing.price_cents : parseInteger(b.price_cents);
-    const stock = b.stock === undefined ? existing.stock : parseInteger(b.stock);
-    const status = typeof b.status === 'string' ? b.status : existing.status;
+    const hasFullFields =
+      typeof b.name === 'string' &&
+      typeof b.description === 'string' &&
+      b.price_cents !== undefined &&
+      b.stock !== undefined &&
+      typeof b.status === 'string';
+
+    let name: string;
+    let description: string;
+    let priceCents: number | null;
+    let stock: number | null;
+    let status: string;
+
+    if (hasFullFields) {
+      name = b.name as string;
+      description = b.description as string;
+      priceCents = parseInteger(b.price_cents);
+      stock = parseInteger(b.stock);
+      status = b.status as string;
+    } else {
+      const existing = await products().findOne({ id }, { projection: PRODUCT_PROJECTION });
+      if (!existing) throw httpError(404, 'Product not found');
+      name = typeof b.name === 'string' ? b.name : existing.name;
+      description = typeof b.description === 'string' ? b.description : existing.description;
+      priceCents =
+        b.price_cents === undefined ? existing.price_cents : parseInteger(b.price_cents);
+      stock = b.stock === undefined ? existing.stock : parseInteger(b.stock);
+      status = typeof b.status === 'string' ? b.status : existing.status;
+    }
 
     if (priceCents === null || stock === null || stock < 0) {
       throw httpError(400, 'Invalid price_cents or stock');

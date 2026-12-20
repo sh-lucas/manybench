@@ -1,7 +1,30 @@
-import { once } from 'node:events';
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import type { Db } from '../db.js';
 import { parseLimit } from '../http.js';
+
+function waitDrainOrClose(res: Response): Promise<boolean> {
+  if (res.destroyed || res.writableEnded) {
+    return Promise.resolve(false);
+  }
+  return new Promise<boolean>((resolve) => {
+    const cleanup = () => {
+      res.off('drain', onDrain);
+      res.off('close', onClose);
+      res.off('error', onClose);
+    };
+    const onDrain = () => {
+      cleanup();
+      resolve(true);
+    };
+    const onClose = () => {
+      cleanup();
+      resolve(false);
+    };
+    res.once('drain', onDrain);
+    res.once('close', onClose);
+    res.once('error', onClose);
+  });
+}
 
 interface ExportRow {
   order_id: number;
@@ -21,6 +44,7 @@ const CSV_HEADER =
 
 function csvEscape(value: unknown): string {
   if (value === null || value === undefined) return '';
+  if (typeof value === 'number') return String(value);
   const s = value instanceof Date ? value.toISOString() : String(value);
   if (/[",\r\n]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
@@ -29,20 +53,28 @@ function csvEscape(value: unknown): string {
 }
 
 function rowToCsv(row: ExportRow): string {
-  return [
-    row.order_id,
-    row.user_email,
-    row.user_region,
-    row.category_slug,
-    row.product_sku,
-    row.product_name,
-    row.quantity,
-    row.total_cents,
-    row.status,
-    row.created_at,
-  ]
-    .map(csvEscape)
-    .join(',') + '\n';
+  return (
+    row.order_id +
+    ',' +
+    csvEscape(row.user_email) +
+    ',' +
+    csvEscape(row.user_region) +
+    ',' +
+    csvEscape(row.category_slug) +
+    ',' +
+    csvEscape(row.product_sku) +
+    ',' +
+    csvEscape(row.product_name) +
+    ',' +
+    row.quantity +
+    ',' +
+    row.total_cents +
+    ',' +
+    csvEscape(row.status) +
+    ',' +
+    csvEscape(row.created_at) +
+    '\n'
+  );
 }
 
 const EXPORT_SQL = `SELECT
@@ -76,27 +108,31 @@ export function exportsRouter(db: Db): Router {
     res.flushHeaders();
 
     if (!res.write(CSV_HEADER)) {
-      await once(res, 'drain');
+      if (!(await waitDrainOrClose(res))) return;
     }
 
     try {
       let chunk = '';
-      for await (const row of db.streamQuery<ExportRow>(EXPORT_SQL, [limit])) {
-        if (res.destroyed) break;
-        chunk += rowToCsv(row);
+      for await (const batch of db.streamQueryBatch<ExportRow>(EXPORT_SQL, [limit], 512)) {
+        if (res.destroyed || res.writableEnded) break;
+        for (let i = 0; i < batch.length; i++) {
+          chunk += rowToCsv(batch[i]);
+        }
         if (chunk.length >= 64 * 1024) {
           if (!res.write(chunk)) {
-            await once(res, 'drain');
+            if (!(await waitDrainOrClose(res))) return;
           }
           chunk = '';
         }
       }
-      if (chunk !== '' && !res.destroyed) {
+      if (chunk !== '' && !res.destroyed && !res.writableEnded) {
         if (!res.write(chunk)) {
-          await once(res, 'drain');
+          if (!(await waitDrainOrClose(res))) return;
         }
       }
-      res.end();
+      if (!res.destroyed && !res.writableEnded) {
+        res.end();
+      }
     } catch (err) {
       if (!res.headersSent) throw err;
       res.destroy(err as Error);

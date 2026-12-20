@@ -19,19 +19,17 @@ import java.util.List;
 public class ProductService {
 
     private static final String POSTGRES_SEARCH_SQL = """
-            SELECT * FROM products
-            WHERE to_tsvector('english', name || ' ' || description)
-                  @@ plainto_tsquery('english', :q)
-            ORDER BY ts_rank(
-                to_tsvector('english', name || ' ' || description),
-                plainto_tsquery('english', :q)
-            ) DESC
+            SELECT id, category_id, sku, name, description, price_cents, stock, status, created_at
+            FROM products, plainto_tsquery('english', :query) AS tsq
+            WHERE search_tsv @@ tsq
+            ORDER BY ts_rank(search_tsv, tsq) DESC
             LIMIT :lim
             """;
 
     private static final String MYSQL_SEARCH_SQL = """
-            SELECT * FROM products
-            WHERE MATCH(name, description) AGAINST(:q IN NATURAL LANGUAGE MODE)
+            SELECT id, category_id, sku, name, description, price_cents, stock, status, created_at
+            FROM products
+            WHERE MATCH(name, description) AGAINST(:query IN NATURAL LANGUAGE MODE)
             LIMIT :lim
             """;
 
@@ -46,13 +44,14 @@ public class ProductService {
         this.settings = settings;
     }
 
-    @Transactional(readOnly = true)
     public Product getById(Long id) {
-        return repository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "product not found"));
+        Product product = entityManager.find(Product.class, id);
+        if (product == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "product not found");
+        }
+        return product;
     }
 
-    @Transactional(readOnly = true)
     public List<Product> list(int limit, int offset) {
         return entityManager.createQuery("select p from Product p order by p.id asc", Product.class)
                 .setFirstResult(offset)
@@ -106,7 +105,6 @@ public class ProductService {
         repository.delete(product);
     }
 
-    @Transactional(readOnly = true)
     public List<Product> search(String q, int limit) {
         if (q == null || q.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "q is required");
@@ -114,7 +112,7 @@ public class ProductService {
 
         String sql = settings.driver().equals("mysql") ? MYSQL_SEARCH_SQL : POSTGRES_SEARCH_SQL;
         Query query = entityManager.createNativeQuery(sql, Product.class);
-        query.setParameter("q", q);
+        query.setParameter("query", q);
         query.setParameter("lim", limit);
 
         @SuppressWarnings("unchecked")

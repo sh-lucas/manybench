@@ -8,6 +8,27 @@ import { Category, MediaFile, Order, Product, User } from './entities';
 
 const ENTITIES = [Category, User, Product, Order, MediaFile];
 
+function normalizePgUrlAndSsl(
+  rawUrl: string,
+  dbTls: boolean,
+): { url: string; ssl: false | { rejectUnauthorized: false } } {
+  try {
+    const u = new URL(rawUrl);
+    const mode = (u.searchParams.get('sslmode') ?? '').toLowerCase();
+    const wantsTls = dbTls || (mode !== '' && mode !== 'disable');
+    u.searchParams.delete('sslmode');
+    return {
+      url: u.toString(),
+      ssl: wantsTls ? { rejectUnauthorized: false } : false,
+    };
+  } catch {
+    return {
+      url: rawUrl,
+      ssl: dbTls ? { rejectUnauthorized: false } : false,
+    };
+  }
+}
+
 function buildTypeOrmOptions(config: AppConfig): TypeOrmModuleOptions {
   if (config.dbDriver === 'sqlite') {
     const dbPath = resolveSqlitePath(config.databaseUrl);
@@ -24,27 +45,34 @@ function buildTypeOrmOptions(config: AppConfig): TypeOrmModuleOptions {
   }
 
   if (config.dbDriver === 'postgres') {
+    const { url, ssl } = normalizePgUrlAndSsl(config.databaseUrl, config.dbTls);
     return {
       type: 'postgres',
-      url: config.databaseUrl,
+      url,
+      ssl,
       entities: ENTITIES,
       synchronize: false,
       logging: false,
       extra: {
         max: config.dbMaxConns,
+        ssl,
       },
     };
   }
 
+  const extra: Record<string, unknown> = {
+    connectionLimit: config.dbMaxConns,
+  };
+  if (config.dbTls) {
+    extra.ssl = { rejectUnauthorized: false };
+  }
   return {
     type: 'mysql',
     url: config.databaseUrl,
     entities: ENTITIES,
     synchronize: false,
     logging: false,
-    extra: {
-      connectionLimit: config.dbMaxConns,
-    },
+    extra,
   };
 }
 

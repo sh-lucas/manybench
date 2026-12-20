@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_region ON users(region);
+CREATE INDEX IF NOT EXISTS idx_users_tier ON users(tier);
 
 CREATE TABLE IF NOT EXISTS products (
     id BIGSERIAL PRIMARY KEY,
@@ -26,12 +27,13 @@ CREATE TABLE IF NOT EXISTS products (
     price_cents INTEGER NOT NULL,
     stock INTEGER NOT NULL,
     status VARCHAR(32) NOT NULL DEFAULT 'active',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    search_tsv TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', name || ' ' || description)) STORED
 );
 
 CREATE INDEX IF NOT EXISTS idx_products_category_price ON products(category_id, price_cents DESC);
 CREATE INDEX IF NOT EXISTS idx_products_status ON products(status);
-CREATE INDEX IF NOT EXISTS idx_products_fts ON products USING GIN (to_tsvector('english', name || ' ' || description));
+CREATE INDEX IF NOT EXISTS idx_products_fts ON products USING GIN (search_tsv);
 
 CREATE TABLE IF NOT EXISTS orders (
     id BIGSERIAL PRIMARY KEY,

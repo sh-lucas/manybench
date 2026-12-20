@@ -13,23 +13,40 @@ Every application binary/container MUST accept:
 | `DATABASE_URL` | `sqlite:///data/manybench.db` | Connection URI (`sqlite:///path/to.db`, `postgres://user:pass@host:5432/db?sslmode=disable`, `mysql://user:pass@host:3306/db`) |
 | `UPLOAD_DIR` | `/data/uploads` | Directory where uploaded image bytes are written |
 | `MOCK_IO_URL` | `http://mock-io:8081/authorize` | External mock HTTP service called inside `POST /api/orders/with-io` |
-| `DB_MAX_CONNS` | `25` | Max DB pool connections for Postgres/MySQL (SQLite uses WAL + tuned reader/writer pool) |
+| `DB_MAX_CONNS` | `50` | Max DB pool connections for Postgres/MySQL (higher pool avoids connection starvation under concurrency + network RTT) |
+| `DB_TLS` | `false` | Set `true` to enable TLS on Postgres/MySQL client connections; `false` explicitly disables silent client-side TLS on loopback |
+| `SQLITE_SYNC_MODE` | `NORMAL` | `NORMAL` (WAL buffered, async-equivalent) or `FULL` (strict per-commit fsync) |
+| `SQLITE_CACHE_KB` | `16000` | SQLite page cache size in KiB (`PRAGMA cache_size = -<KB>`), kept modest while relying on `mmap_size = 1 GB` |
+| `SQLITE_CHECKPOINT_INTERVAL_MS` | `5000` | Background `PRAGMA wal_checkpoint(PASSIVE)` cadence on a dedicated connection (`0` disables timer) |
+| `SQLITE_READ_CONNS` | `8` | Reader pool size for SQLite |
 
-## 2. Database Configuration (Parity Rules)
+## 2. Database Configuration (v3 Fairness & Checkpoint Parity Rules)
 
-- **SQLite**: MUST configure on open:
-  - `PRAGMA journal_mode = WAL;`
-  - `PRAGMA synchronous = NORMAL;`
-  - `PRAGMA busy_timeout = 5000;`
-  - `PRAGMA foreign_keys = ON;`
-  - `PRAGMA cache_size = -32000;`
-  - `PRAGMA temp_store = MEMORY;`
-  - Write transactions MUST use `BEGIN IMMEDIATE` so write lock acquisition respects `busy_timeout` immediately rather than deadlocking mid-transaction.
-- **PostgreSQL / MySQL**:
-  - Use connection pooling with max connections = `DB_MAX_CONNS` (default 25).
-  - Transactional order writes MUST lock the product row with `SELECT price_cents, stock FROM products WHERE id = ? FOR UPDATE` before decrementing stock.
-- **Schema Auto-Migration**:
-  - Apps should ensure schema tables exist on startup (idempotent `CREATE TABLE IF NOT EXISTS` / Flyway) using the exact schema in `schemas/{sqlite,postgres,mysql}.sql`.
+- **Consistent WAL/Redo Budget (~64 MB) & Out-of-Band Checkpoints**:
+  - **SQLite**: MUST configure on open:
+    - `PRAGMA journal_mode = WAL;`
+    - `PRAGMA synchronous = NORMAL;` (or `FULL` when `SQLITE_SYNC_MODE=FULL`)
+    - `PRAGMA busy_timeout = 5000;`
+    - `PRAGMA foreign_keys = ON;`
+    - `PRAGMA cache_size = -16000;` (via `SQLITE_CACHE_KB`, modest cache + large `mmap`)
+    - `PRAGMA temp_store = MEMORY;`
+    - `PRAGMA mmap_size = 1073741824;` (1 GB)
+    - `PRAGMA wal_autocheckpoint = 0;` (disable inline writer-blocking 4 MB checkpoints)
+    - `PRAGMA journal_size_limit = 67108864;` (64 MB WAL cap)
+    - Dedicated background checkpointer running `PRAGMA wal_checkpoint(PASSIVE)` every `SQLITE_CHECKPOINT_INTERVAL_MS` (5 s) so checkpoints run concurrently with writers, matching Postgres `checkpointer` and MySQL `page_cleaner`.
+    - Write transactions MUST use `BEGIN IMMEDIATE`.
+    - `products_au` FTS5 trigger MUST fire only `AFTER UPDATE OF name, description ON products WHEN old.name IS NOT new.name OR old.description IS NOT new.description`.
+  - **PostgreSQL 17**:
+    - `shared_buffers=256MB`, `effective_cache_size=512MB`, `work_mem=8MB`, `random_page_cost=1.1`, `max_connections=150`, `max_wal_size=64MB`, `min_wal_size=32MB`, `checkpoint_timeout=30s`.
+    - Durable mode: `synchronous_commit=on`; Async mode: `synchronous_commit=off`.
+    - Stored generated `search_tsv TSVECTOR` column + GIN index so `ts_rank()` does not re-tokenize every matched row.
+    - Connection pooling with `DB_MAX_CONNS` (default 50) and prepared statement caching.
+  - **MySQL 8.4**:
+    - `--skip-log-bin` (single-node parity with Postgres's single WAL; avoids double-fsync XA 2PC), `--performance-schema=OFF`, `--mysqlx=0`, `--skip-name-resolve`, `--innodb-buffer-pool-size=256M`, `--innodb-redo-log-capacity=64M`, `--sort-buffer-size=4M`, `--join-buffer-size=4M`, `--tmp-table-size=32M`, `--max-heap-table-size=32M`, `--max-connections=150`.
+    - Durable mode: `--innodb-flush-log-at-trx-commit=1`; Async mode: `--innodb-flush-log-at-trx-commit=2`.
+    - Client drivers MUST explicitly disable TLS when `DB_TLS=false`, enable TLS when `DB_TLS=true`, and avoid 3-RTT prepare/execute/close penalties (`InterpolateParams=true` in Go, JDBC statement/session caching in Java).
+  - **Schema Auto-Migration**:
+    - Apps should ensure schema tables exist on startup (idempotent `CREATE TABLE IF NOT EXISTS`) using the exact schema in `schemas/{sqlite,postgres,mysql}.sql`.
 
 ## 3. Data Model (5 Tables)
 
@@ -74,7 +91,7 @@ All JSON responses use `Content-Type: application/json`.
   - Default `limit=20` (max `100`). If `q` is empty, return `400 Bad Request`.
   - DB-specific full-text engine:
     - **SQLite**: `SELECT p.* FROM products_fts f JOIN products p ON p.id = f.rowid WHERE products_fts MATCH ? ORDER BY bm25(products_fts) LIMIT ?` (sanitize/quote user input for FTS5 safety so punctuation doesn't error).
-    - **PostgreSQL**: `SELECT * FROM products WHERE to_tsvector('english', name || ' ' || description) @@ plainto_tsquery('english', $1) ORDER BY ts_rank(to_tsvector('english', name || ' ' || description), plainto_tsquery('english', $1)) DESC LIMIT $2`
+    - **PostgreSQL**: `SELECT id, category_id, sku, name, description, price_cents, stock, status, created_at FROM products, plainto_tsquery('english', $1) AS q WHERE search_tsv @@ q ORDER BY ts_rank(search_tsv, q) DESC LIMIT $2`
     - **MySQL**: `SELECT * FROM products WHERE MATCH(name, description) AGAINST(? IN NATURAL LANGUAGE MODE) LIMIT ?`
   - Response `200 OK`: `{"items":[...],"query":"...","count":N}`
 
@@ -122,6 +139,69 @@ All JSON responses use `Content-Type: application/json`.
     ```
   - Response `200 OK`: `{"items":[...],"count":N,"limit":50,"offset":0}`
 
+### 4.5b Complex Read: Multi-Table Aggregation (`analytics_report`)
+- `GET /api/reports/analytics?region=us-east&status=confirmed`
+  - Defaults: `region="us-east"`, `status="confirmed"`.
+  - Exact SQL semantics:
+    ```sql
+    SELECT
+      c.id AS category_id,
+      c.slug AS category_slug,
+      c.name AS category_name,
+      COUNT(*) AS order_count,
+      SUM(o.quantity) AS total_units,
+      SUM(o.total_cents) AS total_revenue_cents,
+      CAST(ROUND(AVG(o.total_cents)) AS INTEGER) AS avg_order_cents,
+      COUNT(DISTINCT o.user_id) AS unique_buyers
+    FROM orders o
+    INNER JOIN users u ON o.user_id = u.id
+    INNER JOIN products p ON o.product_id = p.id
+    INNER JOIN categories c ON p.category_id = c.id
+    WHERE u.region = ?
+      AND o.status = ?
+    GROUP BY c.id, c.slug, c.name
+    ORDER BY total_revenue_cents DESC, c.id ASC
+    LIMIT 10
+    ```
+  - Response `200 OK`: `{"region":"us-east","status":"confirmed","categories":[...],"count":N}`
+
+### 4.5c Complex Read: CTE + Window Function Ranking (`top_products`)
+- `GET /api/reports/top-products?tier=enterprise&limit=20`
+  - Defaults: `tier="enterprise"`, `limit=20` (clamped `1..100`).
+  - Exact SQL semantics:
+    ```sql
+    WITH product_sales AS (
+      SELECT
+        p.id AS product_id,
+        p.sku AS product_sku,
+        p.name AS product_name,
+        c.id AS category_id,
+        c.slug AS category_slug,
+        COUNT(*) AS order_count,
+        SUM(o.quantity) AS total_units,
+        SUM(o.total_cents) AS total_revenue_cents
+      FROM orders o
+      INNER JOIN users u ON o.user_id = u.id
+      INNER JOIN products p ON o.product_id = p.id
+      INNER JOIN categories c ON p.category_id = c.id
+      WHERE u.tier = ?
+        AND o.status IN ('confirmed', 'shipped')
+      GROUP BY p.id, p.sku, p.name, c.id, c.slug
+    ),
+    ranked AS (
+      SELECT
+        product_id, product_sku, product_name, category_id, category_slug,
+        order_count, total_units, total_revenue_cents,
+        RANK() OVER (PARTITION BY category_id ORDER BY total_revenue_cents DESC, product_id ASC) AS category_rank,
+        ROUND(total_revenue_cents * 100.0 / SUM(total_revenue_cents) OVER (PARTITION BY category_id), 2) AS category_share_pct
+      FROM product_sales
+    )
+    SELECT * FROM ranked
+    ORDER BY total_revenue_cents DESC, product_id ASC
+    LIMIT ?
+    ```
+  - Response `200 OK`: `{"tier":"enterprise","limit":20,"items":[...],"count":N}`
+
 ### 4.6 Large Read (Streaming Giant CSV)
 - `GET /api/exports/orders.csv?limit=50000`
   - Default `limit=50000` (max `100000`).
@@ -149,15 +229,28 @@ All JSON responses use `Content-Type: application/json`.
     5. Commit transaction.
   - Response `201 Created` with order JSON.
 
-## 5. Benchmark Scenarios
+## 5. Benchmark Scenarios (11 Total)
 
-Every stack+DB combination is tested across 8 scenarios (with warmup + measured run + cgroup v2 CPU/RAM capture):
+Every stack+DB combination is tested across 10 focused scenarios + 1 general mixed workload (read-only first, then clean-DB `mixed_workload`, then write/upload scenarios):
 
-1. `crud_read` — `GET /api/products/:random_id` (concurrency 32, 15s)
-2. `crud_write` — `POST /api/products` + `PUT` mix (concurrency 16, 15s)
-3. `fts_search` — `GET /api/products/search?q=<rotating_term>&limit=20` (concurrency 24, 15s)
-4. `tx_orders` — `POST /api/orders` concurrent transactional stock decrement + order insert across random products (concurrency 24, 15s)
-5. `join_report` — `GET /api/reports/orders?region=...&category_slug=...&status=confirmed&limit=50` (concurrency 16, 15s)
+1. `crud_read` — `GET /api/products/:random_id` (concurrency 32, 12s)
+2. `fts_search` — `GET /api/products/search?q=<rotating_term>&limit=20` (concurrency 24, 12s)
+3. `join_report` — `GET /api/reports/orders?region=...&category_slug=...&status=confirmed&limit=50` (concurrency 16, 12s)
+4. `analytics_report` — `GET /api/reports/analytics?region=...&status=confirmed` (concurrency 16, 12s)
+5. `top_products` — `GET /api/reports/top-products?tier=...&limit=20` (concurrency 16, 12s)
 6. `csv_export` — `GET /api/exports/orders.csv?limit=50000` (concurrency 4, 20s)
-7. `image_upload` — `POST /api/uploads` with 256 KB PNG payload (concurrency 8, 15s)
-8. `io_in_tx` — `POST /api/orders/with-io` with `delay_ms=25` (concurrency 24, 15s)
+7. `crud_write` — `POST /api/products` + `PUT` mix (concurrency 16, 12s)
+8. `tx_orders` — `POST /api/orders` concurrent transactional stock decrement + order insert (concurrency 24, 12s)
+9. `io_in_tx` — `POST /api/orders/with-io` with `delay_ms=25` (concurrency 24, 12s)
+10. `image_upload` — `POST /api/uploads` with 256 KB PNG payload (concurrency 8, 12s)
+11. `mixed_workload` — General production mix (concurrency 32, 30s, warmup 5s, freshly seeded DB):
+    - **70% Reads**: 30% `GET /api/products/:id`, 15% `GET /api/products?limit=20&offset=N`, 10% `GET /api/products/search`, 8% `GET /api/reports/orders`, 4% `GET /api/reports/analytics`, 3% `GET /api/reports/top-products`
+    - **20% Writes (inserts)**: 14% `POST /api/orders` (ACID TX), 6% `POST /api/products`
+    - **10% Updates**: 10% `PUT /api/products/:id`
+    - Reports overall metrics plus per-bucket sub-metrics (`read_small`, `read_complex`, `write`, `update`).
+
+## 6. Deployment Topologies
+
+1. **`sidecar` (`1000m` shared Pod, `127.0.0.1`)**: API + DB sidecar share a single `1.0 vCPU` cgroup (`PodLevelResources`). SQLite also tested at `500m` and `1000m`.
+2. **`k8s-pod` (2 isolated Pods via K8s Service ClusterIP, `500m + 500m`, plain TCP)**: Separate API and DB Deployments crossing Pod veth + CNI bridge + kube-proxy.
+3. **`k8s-gke-sim` (2 isolated Pods via K8s Service ClusterIP, `500m + 500m`, TLS + `tc netem` ~0.6 ms RTT)**: Simulates two separate-node containers in GKE / Cloud SQL within the same region.

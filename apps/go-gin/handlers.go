@@ -38,6 +38,8 @@ func (a *App) registerRoutes(r *gin.Engine) {
 	r.POST("/api/orders/with-io", a.handleCreateOrderWithIO)
 
 	r.GET("/api/reports/orders", a.handleOrderReport)
+	r.GET("/api/reports/analytics", a.handleAnalyticsReport)
+	r.GET("/api/reports/top-products", a.handleTopProductsReport)
 	r.GET("/api/exports/orders.csv", a.handleExportOrdersCSV)
 
 	r.POST("/api/uploads", a.handleUpload)
@@ -263,10 +265,10 @@ func (a *App) handleSearchProducts(c *gin.Context) {
 			match, limit)
 	case "postgres":
 		rows, err = a.readDB().QueryContext(ctx,
-			a.rebind("SELECT "+productCols+" FROM products "+
-				"WHERE to_tsvector('english', name || ' ' || description) @@ plainto_tsquery('english', ?) "+
-				"ORDER BY ts_rank(to_tsvector('english', name || ' ' || description), plainto_tsquery('english', ?)) DESC LIMIT ?"),
-			q, q, limit)
+			a.rebind("SELECT "+productCols+" FROM products, plainto_tsquery('english', ?) AS q "+
+				"WHERE search_tsv @@ q "+
+				"ORDER BY ts_rank(search_tsv, q) DESC LIMIT ?"),
+			q, limit)
 	case "mysql":
 		rows, err = a.readDB().QueryContext(ctx,
 			"SELECT "+productCols+" FROM products "+
@@ -590,6 +592,186 @@ func (a *App) handleOrderReport(c *gin.Context) {
 		"count":  len(items),
 		"limit":  limit,
 		"offset": offset,
+	})
+}
+
+type AnalyticsCategory struct {
+	CategoryID        int64  `json:"category_id"`
+	CategorySlug      string `json:"category_slug"`
+	CategoryName      string `json:"category_name"`
+	OrderCount        int64  `json:"order_count"`
+	TotalUnits        int64  `json:"total_units"`
+	TotalRevenueCents int64  `json:"total_revenue_cents"`
+	AvgOrderCents     int64  `json:"avg_order_cents"`
+	UniqueBuyers      int64  `json:"unique_buyers"`
+}
+
+func (a *App) handleAnalyticsReport(c *gin.Context) {
+	region := c.DefaultQuery("region", "us-east")
+	status := c.DefaultQuery("status", "confirmed")
+
+	var avgExpr string
+	switch a.driver {
+	case "postgres":
+		avgExpr = "CAST(ROUND(AVG(o.total_cents)) AS BIGINT)"
+	case "mysql":
+		avgExpr = "CAST(ROUND(AVG(o.total_cents)) AS SIGNED)"
+	default:
+		avgExpr = "CAST(ROUND(AVG(o.total_cents)) AS INTEGER)"
+	}
+
+	query := fmt.Sprintf(`SELECT
+		c.id AS category_id,
+		c.slug AS category_slug,
+		c.name AS category_name,
+		COUNT(*) AS order_count,
+		SUM(o.quantity) AS total_units,
+		SUM(o.total_cents) AS total_revenue_cents,
+		%s AS avg_order_cents,
+		COUNT(DISTINCT o.user_id) AS unique_buyers
+	FROM orders o
+	INNER JOIN users u ON o.user_id = u.id
+	INNER JOIN products p ON o.product_id = p.id
+	INNER JOIN categories c ON p.category_id = c.id
+	WHERE u.region = ?
+	  AND o.status = ?
+	GROUP BY c.id, c.slug, c.name
+	ORDER BY total_revenue_cents DESC, c.id ASC
+	LIMIT 10`, avgExpr)
+
+	rows, err := a.readDB().QueryContext(c.Request.Context(), a.rebind(query), region, status)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	categories := make([]AnalyticsCategory, 0, 10)
+	for rows.Next() {
+		var cat AnalyticsCategory
+		if err := rows.Scan(
+			&cat.CategoryID,
+			&cat.CategorySlug,
+			&cat.CategoryName,
+			&cat.OrderCount,
+			&cat.TotalUnits,
+			&cat.TotalRevenueCents,
+			&cat.AvgOrderCents,
+			&cat.UniqueBuyers,
+		); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		categories = append(categories, cat)
+	}
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"region":     region,
+		"status":     status,
+		"categories": categories,
+		"count":      len(categories),
+	})
+}
+
+type TopProduct struct {
+	ProductID         int64   `json:"product_id"`
+	ProductSKU        string  `json:"product_sku"`
+	ProductName       string  `json:"product_name"`
+	CategoryID        int64   `json:"category_id"`
+	CategorySlug      string  `json:"category_slug"`
+	OrderCount        int64   `json:"order_count"`
+	TotalUnits        int64   `json:"total_units"`
+	TotalRevenueCents int64   `json:"total_revenue_cents"`
+	CategoryRank      int64   `json:"category_rank"`
+	CategorySharePct  float64 `json:"category_share_pct"`
+}
+
+func (a *App) handleTopProductsReport(c *gin.Context) {
+	tier := c.DefaultQuery("tier", "enterprise")
+	limit := clampInt(parseIntDefault(c.Query("limit"), 20), 1, 100)
+
+	var shareExpr string
+	switch a.driver {
+	case "postgres":
+		shareExpr = "ROUND((total_revenue_cents * 100.0 / SUM(total_revenue_cents) OVER (PARTITION BY category_id))::numeric, 2)::float8"
+	case "mysql":
+		shareExpr = "CAST(ROUND(total_revenue_cents * 100.0 / SUM(total_revenue_cents) OVER (PARTITION BY category_id), 2) AS DOUBLE)"
+	default:
+		shareExpr = "ROUND(total_revenue_cents * 100.0 / SUM(total_revenue_cents) OVER (PARTITION BY category_id), 2)"
+	}
+
+	query := fmt.Sprintf(`WITH product_sales AS (
+		SELECT
+			p.id AS product_id,
+			p.sku AS product_sku,
+			p.name AS product_name,
+			c.id AS category_id,
+			c.slug AS category_slug,
+			COUNT(*) AS order_count,
+			SUM(o.quantity) AS total_units,
+			SUM(o.total_cents) AS total_revenue_cents
+		FROM orders o
+		INNER JOIN users u ON o.user_id = u.id
+		INNER JOIN products p ON o.product_id = p.id
+		INNER JOIN categories c ON p.category_id = c.id
+		WHERE u.tier = ?
+		  AND o.status IN ('confirmed', 'shipped')
+		GROUP BY p.id, p.sku, p.name, c.id, c.slug
+	),
+	ranked AS (
+		SELECT
+			product_id, product_sku, product_name, category_id, category_slug,
+			order_count, total_units, total_revenue_cents,
+			RANK() OVER (PARTITION BY category_id ORDER BY total_revenue_cents DESC, product_id ASC) AS category_rank,
+			%s AS category_share_pct
+		FROM product_sales
+	)
+	SELECT
+		product_id, product_sku, product_name, category_id, category_slug,
+		order_count, total_units, total_revenue_cents, category_rank, category_share_pct
+	FROM ranked
+	ORDER BY total_revenue_cents DESC, product_id ASC
+	LIMIT ?`, shareExpr)
+
+	rows, err := a.readDB().QueryContext(c.Request.Context(), a.rebind(query), tier, limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	items := make([]TopProduct, 0, limit)
+	for rows.Next() {
+		var it TopProduct
+		if err := rows.Scan(
+			&it.ProductID,
+			&it.ProductSKU,
+			&it.ProductName,
+			&it.CategoryID,
+			&it.CategorySlug,
+			&it.OrderCount,
+			&it.TotalUnits,
+			&it.TotalRevenueCents,
+			&it.CategoryRank,
+			&it.CategorySharePct,
+		); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"tier":  tier,
+		"limit": limit,
+		"items": items,
+		"count": len(items),
 	})
 }
 

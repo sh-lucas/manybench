@@ -9,6 +9,7 @@ public record DatabaseSettings(
         String jdbcUrl,
         String username,
         String password,
-        int maxConnections
+        int maxConnections,
+        boolean tls
 ) {
 }

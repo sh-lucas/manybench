@@ -27,6 +27,8 @@ func main() {
 	checkFTS(c, base)
 	checkTxOrder(c, base)
 	checkJoinReport(c, base)
+	checkAnalyticsReport(c, base)
+	checkTopProducts(c, base)
 	checkCSVExport(c, base)
 	checkUpload(c, base)
 	checkIOInTx(c, base)
@@ -75,6 +77,13 @@ func checkCRUD(c *http.Client, base string) {
 	if resp.StatusCode != 200 {
 		log.Fatalf("GET /api/products/1 status=%d body=%s", resp.StatusCode, body)
 	}
+	var prod1 map[string]any
+	if err := json.Unmarshal(body, &prod1); err != nil {
+		log.Fatalf("GET /api/products/1 invalid json: %s", body)
+	}
+	if _, leaked := prod1["search_tsv"]; leaked {
+		log.Fatalf("GET /api/products/1 leaked internal search_tsv column")
+	}
 
 	// Paginated list
 	resp, body = mustDo(c, "GET", base+"/api/products?limit=5&offset=0", "", nil, nil)
@@ -102,11 +111,15 @@ func checkCRUD(c *http.Client, base string) {
 		log.Fatalf("POST /api/products missing id: %s", body)
 	}
 
-	// Update
+	// Update (twice with same payload to catch MySQL rows_affected==0 false 404s)
 	upd := `{"name":"Verify Quantum Gadget v2","description":"Updated description","price_cents":23456,"stock":40,"status":"active"}`
 	resp, body = mustDo(c, "PUT", fmt.Sprintf("%s/api/products/%d", base, created.ID), "application/json", []byte(upd), nil)
 	if resp.StatusCode != 200 {
 		log.Fatalf("PUT /api/products/%d status=%d body=%s", created.ID, resp.StatusCode, body)
+	}
+	resp, body = mustDo(c, "PUT", fmt.Sprintf("%s/api/products/%d", base, created.ID), "application/json", []byte(upd), nil)
+	if resp.StatusCode != 200 {
+		log.Fatalf("idempotent PUT /api/products/%d status=%d body=%s", created.ID, resp.StatusCode, body)
 	}
 
 	// Delete
@@ -197,6 +210,77 @@ func checkJoinReport(c *http.Client, base string) {
 		prevPrice = it.ProductPriceCents
 	}
 	fmt.Printf("[OK] 4-table JOIN /api/reports/orders -> %d items, sorted DESC\n", len(res.Items))
+}
+
+func checkAnalyticsReport(c *http.Client, base string) {
+	resp, body := mustDo(c, "GET", base+"/api/reports/analytics?region=us-east&status=confirmed", "", nil, nil)
+	if resp.StatusCode != 200 {
+		log.Fatalf("GET /api/reports/analytics status=%d body=%s", resp.StatusCode, body)
+	}
+	var res struct {
+		Region     string `json:"region"`
+		Status     string `json:"status"`
+		Count      int    `json:"count"`
+		Categories []struct {
+			CategoryID        int64  `json:"category_id"`
+			CategorySlug      string `json:"category_slug"`
+			OrderCount        int64  `json:"order_count"`
+			TotalUnits        int64  `json:"total_units"`
+			TotalRevenueCents int64  `json:"total_revenue_cents"`
+			AvgOrderCents     int64  `json:"avg_order_cents"`
+			UniqueBuyers      int64  `json:"unique_buyers"`
+		} `json:"categories"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil || len(res.Categories) == 0 || res.Count != len(res.Categories) {
+		log.Fatalf("analytics report empty or invalid: %s", body)
+	}
+	prevRev := int64(1<<62 - 1)
+	for _, cat := range res.Categories {
+		if cat.CategoryID <= 0 || cat.OrderCount <= 0 || cat.TotalRevenueCents <= 0 || cat.UniqueBuyers <= 0 || cat.AvgOrderCents <= 0 {
+			log.Fatalf("analytics report invalid row: %+v", cat)
+		}
+		if cat.TotalRevenueCents > prevRev {
+			log.Fatalf("analytics report not sorted DESC: %d > %d", cat.TotalRevenueCents, prevRev)
+		}
+		prevRev = cat.TotalRevenueCents
+	}
+	fmt.Printf("[OK] Analytics /api/reports/analytics -> %d categories, top=%s rev=%d\n",
+		len(res.Categories), res.Categories[0].CategorySlug, res.Categories[0].TotalRevenueCents)
+}
+
+func checkTopProducts(c *http.Client, base string) {
+	resp, body := mustDo(c, "GET", base+"/api/reports/top-products?tier=enterprise&limit=20", "", nil, nil)
+	if resp.StatusCode != 200 {
+		log.Fatalf("GET /api/reports/top-products status=%d body=%s", resp.StatusCode, body)
+	}
+	var res struct {
+		Tier  string `json:"tier"`
+		Limit int    `json:"limit"`
+		Count int    `json:"count"`
+		Items []struct {
+			ProductID         int64   `json:"product_id"`
+			CategoryID        int64   `json:"category_id"`
+			OrderCount        int64   `json:"order_count"`
+			TotalRevenueCents int64   `json:"total_revenue_cents"`
+			CategoryRank      int64   `json:"category_rank"`
+			CategorySharePct  float64 `json:"category_share_pct"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil || len(res.Items) != 20 || res.Count != 20 {
+		log.Fatalf("top-products expected 20 items, got %d: %s", len(res.Items), body)
+	}
+	prevRev := int64(1<<62 - 1)
+	for _, it := range res.Items {
+		if it.ProductID <= 0 || it.OrderCount <= 0 || it.TotalRevenueCents <= 0 || it.CategoryRank < 1 || it.CategorySharePct <= 0 || it.CategorySharePct > 100.01 {
+			log.Fatalf("top-products invalid row: %+v", it)
+		}
+		if it.TotalRevenueCents > prevRev {
+			log.Fatalf("top-products not sorted DESC: %d > %d", it.TotalRevenueCents, prevRev)
+		}
+		prevRev = it.TotalRevenueCents
+	}
+	fmt.Printf("[OK] Top-Products /api/reports/top-products -> %d items, top_id=%d rank=%d share=%.2f%%\n",
+		len(res.Items), res.Items[0].ProductID, res.Items[0].CategoryRank, res.Items[0].CategorySharePct)
 }
 
 func checkCSVExport(c *http.Client, base string) {

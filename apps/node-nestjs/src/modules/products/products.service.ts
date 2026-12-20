@@ -12,10 +12,14 @@ import {
   normalizeTimestamp,
   type AppConfig,
 } from '../../config/app-config';
-import { APP_CONFIG } from '../../database/database.service';
+import { APP_CONFIG, DatabaseService } from '../../database/database.service';
 import { Product } from '../../database/entities/product.entity';
 import type { CreateProductDto } from './dto/create-product.dto';
 import type { UpdateProductDto } from './dto/update-product.dto';
+
+const PRODUCT_COLUMNS = 'id, category_id, sku, name, description, price_cents, stock, status, created_at';
+const PRODUCT_COLUMNS_P =
+  'p.id, p.category_id, p.sku, p.name, p.description, p.price_cents, p.stock, p.status, p.created_at';
 
 export interface ProductResponse {
   id: number;
@@ -76,6 +80,7 @@ export class ProductsService {
     private readonly productRepo: Repository<Product>,
     @InjectDataSource()
     private readonly dataSource: DataSource,
+    private readonly databaseService: DatabaseService,
     @Inject(APP_CONFIG)
     private readonly config: AppConfig,
   ) {}
@@ -117,27 +122,82 @@ export class ProductsService {
       status: dto.status ?? 'active',
       createdAt: formatDbTimestamp(this.config.dbDriver),
     });
-    const saved = await this.productRepo.save(entity);
+    const saved =
+      this.config.dbDriver === 'sqlite'
+        ? await this.databaseService.runSqliteWriteExclusive(() => this.productRepo.save(entity))
+        : await this.productRepo.save(entity);
     return mapEntityToResponse(saved);
   }
 
   async update(id: number, dto: UpdateProductDto): Promise<ProductResponse> {
-    const existing = await this.productRepo.findOneBy({ id });
-    if (!existing) {
+    const isPostgres = this.config.dbDriver === 'postgres';
+    const setClauses: string[] = [];
+    const params: unknown[] = [];
+
+    const addField = (column: string, value: unknown): void => {
+      if (value !== undefined) {
+        params.push(value);
+        setClauses.push(`${column} = ${isPostgres ? `$${params.length}` : '?'}`);
+      }
+    };
+
+    addField('name', dto.name);
+    addField('description', dto.description);
+    addField('price_cents', dto.price_cents);
+    addField('stock', dto.stock);
+    addField('status', dto.status);
+
+    if (setClauses.length === 0) {
+      const placeholder = isPostgres ? '$1' : '?';
+      const rows = (await this.dataSource.query(
+        `SELECT ${PRODUCT_COLUMNS} FROM products WHERE id = ${placeholder}`,
+        [id],
+      )) as Record<string, unknown>[];
+      if (rows.length === 0) {
+        throw new NotFoundException(`Product ${id} not found`);
+      }
+      return mapRowToResponse(rows[0]);
+    }
+
+    params.push(id);
+    const idPlaceholder = isPostgres ? `$${params.length}` : '?';
+
+    let rows: Record<string, unknown>[];
+    if (this.config.dbDriver === 'mysql') {
+      await this.dataSource.query(
+        `UPDATE products SET ${setClauses.join(', ')} WHERE id = ?`,
+        params,
+      );
+      rows = (await this.dataSource.query(
+        `SELECT ${PRODUCT_COLUMNS} FROM products WHERE id = ?`,
+        [id],
+      )) as Record<string, unknown>[];
+    } else if (this.config.dbDriver === 'sqlite') {
+      const sql = `UPDATE products SET ${setClauses.join(', ')} WHERE id = ? RETURNING ${PRODUCT_COLUMNS}`;
+      rows = (await this.databaseService.runSqliteWriteExclusive(() =>
+        this.dataSource.query(sql, params),
+      )) as Record<string, unknown>[];
+    } else {
+      const [pgRows] = (await this.dataSource.query(
+        `UPDATE products SET ${setClauses.join(', ')} WHERE id = ${idPlaceholder} RETURNING ${PRODUCT_COLUMNS}`,
+        params,
+      )) as [Record<string, unknown>[], number];
+      rows = pgRows;
+    }
+
+    if (rows.length === 0) {
       throw new NotFoundException(`Product ${id} not found`);
     }
-    if (dto.name !== undefined) existing.name = dto.name;
-    if (dto.description !== undefined) existing.description = dto.description;
-    if (dto.price_cents !== undefined) existing.priceCents = dto.price_cents;
-    if (dto.stock !== undefined) existing.stock = dto.stock;
-    if (dto.status !== undefined) existing.status = dto.status;
-
-    const saved = await this.productRepo.save(existing);
-    return mapEntityToResponse(saved);
+    return mapRowToResponse(rows[0]);
   }
 
   async remove(id: number): Promise<void> {
-    const result = await this.productRepo.delete({ id });
+    const result =
+      this.config.dbDriver === 'sqlite'
+        ? await this.databaseService.runSqliteWriteExclusive(() =>
+            this.productRepo.delete({ id }),
+          )
+        : await this.productRepo.delete({ id });
     if (!result.affected) {
       throw new NotFoundException(`Product ${id} not found`);
     }
@@ -160,20 +220,21 @@ export class ProductsService {
         return { items: [], query, count: 0 };
       }
       rows = await this.dataSource.query(
-        'SELECT p.* FROM products_fts f JOIN products p ON p.id = f.rowid WHERE products_fts MATCH ? ORDER BY bm25(products_fts) LIMIT ?',
+        `SELECT ${PRODUCT_COLUMNS_P} FROM products_fts f JOIN products p ON p.id = f.rowid WHERE products_fts MATCH ? ORDER BY bm25(products_fts) LIMIT ?`,
         [matchQuery, limit],
       );
     } else if (this.config.dbDriver === 'postgres') {
       rows = await this.dataSource.query(
-        `SELECT * FROM products
-         WHERE to_tsvector('english', name || ' ' || description) @@ plainto_tsquery('english', $1)
-         ORDER BY ts_rank(to_tsvector('english', name || ' ' || description), plainto_tsquery('english', $1)) DESC
+        `SELECT ${PRODUCT_COLUMNS}
+         FROM products, plainto_tsquery('english', $1) AS q
+         WHERE search_tsv @@ q
+         ORDER BY ts_rank(search_tsv, q) DESC
          LIMIT $2`,
         [query, limit],
       );
     } else {
       rows = await this.dataSource.query(
-        'SELECT * FROM products WHERE MATCH(name, description) AGAINST(? IN NATURAL LANGUAGE MODE) LIMIT ?',
+        `SELECT ${PRODUCT_COLUMNS} FROM products WHERE MATCH(name, description) AGAINST(? IN NATURAL LANGUAGE MODE) LIMIT ?`,
         [query, limit],
       );
     }

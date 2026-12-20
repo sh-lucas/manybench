@@ -49,7 +49,7 @@ public class OrderService {
         Product product = lockProduct(request.productId());
         ensureStock(product, quantity);
 
-        product.setStock(product.getStock() - quantity);
+        productRepository.decrementStock(product.getId(), quantity);
         int totalCents = Math.multiplyExact(product.getPriceCents(), quantity);
 
         return insertOrder(
@@ -67,10 +67,10 @@ public class OrderService {
         Product product = lockProduct(request.productId());
         ensureStock(product, quantity);
 
-        product.setStock(product.getStock() - quantity);
-        // Flush the decrement so the row lock and the write are really held
-        // while the external HTTP call is in flight.
-        productRepository.saveAndFlush(product);
+        // Execute the stock-only UPDATE immediately so the row lock and write
+        // are really held while the external HTTP call is in flight, without
+        // touching indexed columns (preserves PostgreSQL HOT updates).
+        productRepository.decrementStock(product.getId(), quantity);
 
         int delayMs = request.delayMs() == null
                 ? 25

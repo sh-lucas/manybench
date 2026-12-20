@@ -1,97 +1,115 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Render and apply the manybench-api Deployment + Service.
+# Render and apply ManyBench Deployment(s) + Service(s) for v3 benchmarks.
 #
-# Supports Pod-level shared CPU limits (K8s 1.35 PodLevelResources) + native
-# sidecar DB containers so API + DB share the exact same 1.0 vCPU quota AND
-# every deploy starts from a freshly seeded 65,050-row database.
+# Topologies:
+#   sidecar     (default) — API + DB sidecar sharing 1.0 vCPU (PodLevelResources) over 127.0.0.1
+#   k8s-pod               — 2 isolated Pods (500m API + 500m DB) over K8s Service ClusterIP (plain TCP)
+#   k8s-gke-sim           — 2 isolated Pods (500m API + 500m DB) over K8s Service + TLS + tc netem 0.6ms RTT
 #
 # Usage:
-#   ./k8s/api-deploy.sh <stack> <db_driver> [cpu_limit] [mem_limit] [db_mode]
+#   ./k8s/api-deploy.sh <stack> <db_driver> [cpu_limit] [mem_limit] [db_mode] [topology]
 #
 #   stack:     go-stdlib | go-gin | rust-poem | node-express | node-nestjs | java-spring | node-express-mongo
 #   db_driver: sqlite | postgres | mysql | mongodb
-#   cpu_limit: e.g. 1000m (default) or 500m
-#   mem_limit: Pod memory limit (default auto: 512Mi sqlite, 1536Mi ext DB, 1792Mi java-spring)
-#   db_mode:   durable (default) | async (PG synchronous_commit=off / MySQL flush=2+sync_binlog=0) | tls (PG ssl=on) | batch (SQLite batch TX)
+#   cpu_limit: e.g. 1000m (default) or 500m (for sidecar/sqlite; in 2-pod mode, API and DB each get 500m unless overridden)
+#   mem_limit: Pod memory limit (auto if empty)
+#   db_mode:   durable (default) | async | full (SQLite sync=FULL) | batch (SQLite batch NORMAL) | batch-full (SQLite batch FULL) | tls
+#   topology:  sidecar (default) | k8s-pod | k8s-gke-sim
 
 STACK="${1:?stack required}"
 DB_DRIVER="${2:?db_driver required (sqlite|postgres|mysql|mongodb)}"
 CPU_LIMIT="${3:-1000m}"
 MEM_LIMIT="${4:-}"
 DB_MODE="${5:-durable}"
+TOPOLOGY="${6:-sidecar}"
 
 IMAGE_OWNER="${IMAGE_OWNER:-sh-lucas}"
 KUBECTL="${KUBECTL:-k3s kubectl}"
+DB_MAX_CONNS="${DB_MAX_CONNS:-50}"
+SQLITE_CACHE_KB="${SQLITE_CACHE_KB:-16000}"
+SQLITE_CHECKPOINT_INTERVAL_MS="${SQLITE_CHECKPOINT_INTERVAL_MS:-5000}"
+SQLITE_READ_CONNS="${SQLITE_READ_CONNS:-8}"
+NETEM_DELAY="${NETEM_DELAY:-0.6ms}"
+NETEM_JITTER="${NETEM_JITTER:-0.05ms}"
 
 IMAGE="ghcr.io/${IMAGE_OWNER}/manybench/${STACK}:latest"
 SEEDER_IMAGE="ghcr.io/${IMAGE_OWNER}/manybench/seeder:latest"
 
-if [ -z "$MEM_LIMIT" ]; then
-  if [ "$DB_DRIVER" = "sqlite" ]; then
-    MEM_LIMIT="512Mi"
-  elif [ "$STACK" = "java-spring" ]; then
-    MEM_LIMIT="1792Mi"
-  else
-    MEM_LIMIT="1536Mi"
-  fi
+if [ "$DB_DRIVER" = "sqlite" ] && [ "$TOPOLOGY" != "sidecar" ]; then
+  echo "SQLite only supports topology=sidecar (in-process), got ${TOPOLOGY}" >&2
+  exit 1
+fi
+
+DB_TLS="false"
+if [ "$DB_MODE" = "tls" ] || [ "$TOPOLOGY" = "k8s-gke-sim" ]; then
+  DB_TLS="true"
+fi
+
+SQLITE_SYNC_MODE="NORMAL"
+if [ "$DB_MODE" = "full" ] || [ "$DB_MODE" = "batch-full" ]; then
+  SQLITE_SYNC_MODE="FULL"
 fi
 
 EXTRA_API_ENV=""
-EXTRA_VOLUMES=""
-INIT_CONTAINERS=""
-
 if [ "$STACK" = "java-spring" ]; then
   EXTRA_API_ENV+="
             - name: JAVA_TOOL_OPTIONS
               value: \"-Xms320m -Xmx512m -XX:+UseG1GC\""
 fi
 
-case "$DB_DRIVER" in
-  sqlite)
-    DATABASE_URL="sqlite:///data/manybench.db"
-    if [ "$DB_MODE" = "batch" ]; then
-      EXTRA_API_ENV+="
+if [ "$DB_DRIVER" = "sqlite" ]; then
+  EXTRA_API_ENV+="
+            - name: SQLITE_SYNC_MODE
+              value: \"${SQLITE_SYNC_MODE}\"
+            - name: SQLITE_CACHE_KB
+              value: \"${SQLITE_CACHE_KB}\"
+            - name: SQLITE_CHECKPOINT_INTERVAL_MS
+              value: \"${SQLITE_CHECKPOINT_INTERVAL_MS}\"
+            - name: SQLITE_READ_CONNS
+              value: \"${SQLITE_READ_CONNS}\""
+  if [ "$DB_MODE" = "batch" ] || [ "$DB_MODE" = "batch-full" ]; then
+    EXTRA_API_ENV+="
             - name: SQLITE_BATCH_TX
               value: \"true\"
             - name: SQLITE_BATCH_MAX_SIZE
               value: \"32\"
             - name: SQLITE_BATCH_MAX_WAIT_US
               value: \"1000\""
-    fi
-    INIT_CONTAINERS=$(cat <<EOF
-      initContainers:
-        - name: seed-sqlite
-          image: ${SEEDER_IMAGE}
-          imagePullPolicy: Always
-          args: ["-driver", "sqlite", "-url", "sqlite:///data/manybench.db", "-reset=true"]
-          volumeMounts:
-            - name: data
-              mountPath: /data
-EOF
-)
-    ;;
+  fi
+fi
 
-  postgres)
-    PG_SSL_ARGS=""
-    PG_COMMIT_VAL="on"
-    PG_URL_PARAMS="sslmode=disable"
-    PG_CERT_INIT=""
-    PG_CERT_MOUNT=""
+# Always clean up any previous deployments cleanly
+$KUBECTL -n manybench delete deployment manybench-api manybench-db --ignore-not-found=true --wait=true
+$KUBECTL -n manybench delete service manybench-db --ignore-not-found=true
 
-    if [ "$DB_MODE" = "async" ]; then
-      PG_COMMIT_VAL="off"
-    elif [ "$DB_MODE" = "tls" ]; then
-      PG_URL_PARAMS="sslmode=require"
-      PG_SSL_ARGS="
+# Build DB-specific server args & URLs
+DB_HOST="127.0.0.1"
+if [ "$TOPOLOGY" != "sidecar" ]; then
+  DB_HOST="manybench-db.manybench.svc.cluster.local"
+fi
+
+PG_COMMIT_VAL="on"
+if [ "$DB_MODE" = "async" ]; then
+  PG_COMMIT_VAL="off"
+fi
+
+PG_URL_PARAMS="sslmode=disable"
+PG_SSL_ARGS=""
+PG_CERT_INIT=""
+PG_CERT_MOUNT=""
+PG_CERT_VOL=""
+if [ "$DB_DRIVER" = "postgres" ] && [ "$DB_TLS" = "true" ]; then
+  PG_URL_PARAMS="sslmode=require"
+  PG_SSL_ARGS="
             - \"-c\"
             - \"ssl=on\"
             - \"-c\"
             - \"ssl_cert_file=/certs/server.crt\"
             - \"-c\"
             - \"ssl_key_file=/certs/server.key\""
-      PG_CERT_INIT=$(cat <<'CERTEOF'
+  PG_CERT_INIT=$(cat <<CERTEOF
         - name: gen-certs
           image: alpine:3.21
           command:
@@ -99,7 +117,7 @@ EOF
             - -c
             - |
               apk add --no-cache openssl >/dev/null
-              openssl req -new -x509 -days 7 -nodes -text -out /certs/server.crt -keyout /certs/server.key -subj "/CN=localhost"
+              openssl req -new -x509 -days 7 -nodes -text -out /certs/server.crt -keyout /certs/server.key -subj "/CN=${DB_HOST}"
               chown 70:70 /certs/server.key /certs/server.crt
               chmod 600 /certs/server.key
           volumeMounts:
@@ -107,25 +125,74 @@ EOF
               mountPath: /certs
 CERTEOF
 )
-      PG_CERT_MOUNT="
+  PG_CERT_MOUNT="
             - name: certs
               mountPath: /certs"
-      EXTRA_VOLUMES+="
+  PG_CERT_VOL="
         - name: certs
           emptyDir: {}"
+fi
+
+MYSQL_FLUSH_VAL="1"
+if [ "$DB_MODE" = "async" ]; then
+  MYSQL_FLUSH_VAL="2"
+fi
+
+case "$DB_DRIVER" in
+  sqlite)
+    DATABASE_URL="sqlite:///data/manybench.db"
+    SEED_URL="${DATABASE_URL}"
+    ;;
+  postgres)
+    DATABASE_URL="postgres://manybench:manybench@${DB_HOST}:5432/manybench?${PG_URL_PARAMS}"
+    SEED_URL="${DATABASE_URL}"
+    ;;
+  mysql)
+    DATABASE_URL="mysql://manybench:manybench@${DB_HOST}:3306/manybench"
+    if [ "$DB_TLS" = "true" ]; then
+      SEED_URL="${DATABASE_URL}?tls=skip-verify"
+    else
+      SEED_URL="${DATABASE_URL}"
     fi
+    ;;
+  mongodb)
+    DATABASE_URL="mongodb://${DB_HOST}:27017/manybench?replicaSet=rs0"
+    SEED_URL="${DATABASE_URL}"
+    ;;
+  *)
+    echo "Unsupported DB_DRIVER: $DB_DRIVER" >&2
+    exit 1
+    ;;
+esac
 
-    DATABASE_URL="postgres://manybench:manybench@127.0.0.1:5432/manybench?${PG_URL_PARAMS}"
-    EXTRA_VOLUMES+="
-        - name: dbdata
-          emptyDir: {}"
+# Helper blocks for DB containers (shared between sidecar and standalone Deployment)
+render_db_container() {
+  local is_sidecar="$1"
+  local restart_line=""
+  local res_block=""
+  local port_block=""
+  if [ "$is_sidecar" = "true" ]; then
+    restart_line="          restartPolicy: Always"
+  else
+    res_block="          resources:
+            requests:
+              cpu: \"200m\"
+              memory: \"256Mi\"
+            limits:
+              cpu: \"${DB_POD_CPU}\"
+              memory: \"${DB_POD_MEM}\""
+  fi
 
-    INIT_CONTAINERS=$(cat <<EOF
-      initContainers:
-${PG_CERT_INIT}
+  case "$DB_DRIVER" in
+    postgres)
+      [ "$is_sidecar" = "false" ] && port_block="          ports:
+            - containerPort: 5432"
+      cat <<EOF
         - name: db
           image: postgres:17-alpine
-          restartPolicy: Always
+${restart_line}
+${port_block}
+${res_block}
           args:
             - "-c"
             - "shared_buffers=256MB"
@@ -134,7 +201,15 @@ ${PG_CERT_INIT}
             - "-c"
             - "work_mem=8MB"
             - "-c"
-            - "max_connections=100"
+            - "random_page_cost=1.1"
+            - "-c"
+            - "max_connections=150"
+            - "-c"
+            - "max_wal_size=64MB"
+            - "-c"
+            - "min_wal_size=32MB"
+            - "-c"
+            - "checkpoint_timeout=30s"
             - "-c"
             - "synchronous_commit=${PG_COMMIT_VAL}"${PG_SSL_ARGS}
           env:
@@ -152,36 +227,31 @@ ${PG_CERT_INIT}
           volumeMounts:
             - name: dbdata
               mountPath: /var/lib/postgresql/data${PG_CERT_MOUNT}
-        - name: seed-db
-          image: ${SEEDER_IMAGE}
-          imagePullPolicy: Always
-          args: ["-driver", "postgres", "-url", "${DATABASE_URL}", "-reset=true"]
 EOF
-)
-    ;;
-
-  mysql)
-    MYSQL_DURABILITY_ARGS="
-            - \"--innodb-flush-log-at-trx-commit=1\""
-    if [ "$DB_MODE" = "async" ]; then
-      MYSQL_DURABILITY_ARGS="
-            - \"--innodb-flush-log-at-trx-commit=2\"
-            - \"--sync-binlog=0\""
-    fi
-
-    DATABASE_URL="mysql://manybench:manybench@127.0.0.1:3306/manybench"
-    EXTRA_VOLUMES+="
-        - name: dbdata
-          emptyDir: {}"
-
-    INIT_CONTAINERS=$(cat <<EOF
-      initContainers:
+      ;;
+    mysql)
+      [ "$is_sidecar" = "false" ] && port_block="          ports:
+            - containerPort: 3306"
+      cat <<EOF
         - name: db
           image: mysql:8.4
-          restartPolicy: Always
+${restart_line}
+${port_block}
+${res_block}
           args:
+            - "--skip-log-bin"
+            - "--performance-schema=OFF"
+            - "--mysqlx=0"
+            - "--skip-name-resolve"
             - "--innodb-buffer-pool-size=256M"
-            - "--max-connections=100"${MYSQL_DURABILITY_ARGS}
+            - "--innodb-redo-log-capacity=64M"
+            - "--innodb-flush-method=O_DIRECT"
+            - "--sort-buffer-size=4M"
+            - "--join-buffer-size=4M"
+            - "--tmp-table-size=32M"
+            - "--max-heap-table-size=32M"
+            - "--max-connections=150"
+            - "--innodb-flush-log-at-trx-commit=${MYSQL_FLUSH_VAL}"
           env:
             - name: MYSQL_ROOT_PASSWORD
               value: manybenchroot
@@ -199,25 +269,17 @@ EOF
           volumeMounts:
             - name: dbdata
               mountPath: /var/lib/mysql
-        - name: seed-db
-          image: ${SEEDER_IMAGE}
-          imagePullPolicy: Always
-          args: ["-driver", "mysql", "-url", "${DATABASE_URL}", "-reset=true"]
 EOF
-)
-    ;;
-
-  mongodb)
-    DATABASE_URL="mongodb://127.0.0.1:27017/manybench?replicaSet=rs0"
-    EXTRA_VOLUMES+="
-        - name: dbdata
-          emptyDir: {}"
-
-    INIT_CONTAINERS=$(cat <<EOF
-      initContainers:
+      ;;
+    mongodb)
+      [ "$is_sidecar" = "false" ] && port_block="          ports:
+            - containerPort: 27017"
+      cat <<EOF
         - name: db
           image: mongo:8
-          restartPolicy: Always
+${restart_line}
+${port_block}
+${res_block}
           args:
             - "--replSet"
             - "rs0"
@@ -240,30 +302,71 @@ EOF
                 command:
                   - sh
                   - -c
-                  - "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do mongosh --quiet --eval \"try { rs.status(); } catch(e) { rs.initiate({_id:'rs0', members:[{_id:0, host:'127.0.0.1:27017'}]}); }\" >/dev/null 2>&1 && break; sleep 1; done"
+                  - "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do mongosh --quiet --eval \"try { rs.status(); } catch(e) { rs.initiate({_id:'rs0', members:[{_id:0, host:'${DB_HOST}:27017'}]}); }\" >/dev/null 2>&1 && break; sleep 1; done"
           volumeMounts:
             - name: dbdata
               mountPath: /data/db
+EOF
+      ;;
+  esac
+}
+
+render_seed_init() {
+  if [ "$DB_DRIVER" = "sqlite" ]; then
+    cat <<EOF
+        - name: seed-sqlite
+          image: ${SEEDER_IMAGE}
+          imagePullPolicy: Always
+          args: ["-driver", "sqlite", "-url", "${SEED_URL}", "-reset=true"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+EOF
+  elif [ "$DB_DRIVER" = "mongodb" ]; then
+    cat <<EOF
         - name: seed-db
           image: ${IMAGE}
           imagePullPolicy: Always
           command: ["node", "dist/seed.js"]
           env:
             - name: DATABASE_URL
-              value: "${DATABASE_URL}"
+              value: "${SEED_URL}"
 EOF
-)
-    ;;
+  else
+    cat <<EOF
+        - name: seed-db
+          image: ${SEEDER_IMAGE}
+          imagePullPolicy: Always
+          args: ["-driver", "${DB_DRIVER}", "-url", "${SEED_URL}", "-reset=true"]
+EOF
+  fi
+}
 
-  *)
-    echo "Unsupported DB_DRIVER: $DB_DRIVER" >&2
-    exit 1
-    ;;
-esac
+if [ "$TOPOLOGY" = "sidecar" ]; then
+  if [ -z "$MEM_LIMIT" ]; then
+    if [ "$DB_DRIVER" = "sqlite" ]; then
+      MEM_LIMIT="512Mi"
+    elif [ "$STACK" = "java-spring" ]; then
+      MEM_LIMIT="1792Mi"
+    else
+      MEM_LIMIT="1536Mi"
+    fi
+  fi
 
-$KUBECTL -n manybench delete deployment manybench-api --ignore-not-found=true --wait=true
+  EXTRA_VOLUMES=""
+  if [ "$DB_DRIVER" != "sqlite" ]; then
+    EXTRA_VOLUMES="
+        - name: dbdata
+          emptyDir: {}${PG_CERT_VOL}"
+  fi
 
-cat <<YAML | $KUBECTL apply -f -
+  DB_SIDECAR_YAML=""
+  if [ "$DB_DRIVER" != "sqlite" ]; then
+    DB_SIDECAR_YAML="$(render_db_container true)"
+  fi
+  SEED_INIT_YAML="$(render_seed_init)"
+
+  cat <<YAML | $KUBECTL apply -f -
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -274,6 +377,7 @@ metadata:
     stack: ${STACK}
     db: ${DB_DRIVER}
     db_mode: ${DB_MODE}
+    topology: sidecar
 spec:
   replicas: 1
   strategy:
@@ -288,6 +392,7 @@ spec:
         stack: ${STACK}
         db: ${DB_DRIVER}
         db_mode: ${DB_MODE}
+        topology: sidecar
     spec:
       resources:
         requests:
@@ -296,7 +401,10 @@ spec:
         limits:
           cpu: "${CPU_LIMIT}"
           memory: "${MEM_LIMIT}"
-${INIT_CONTAINERS}
+      initContainers:
+${PG_CERT_INIT}
+${DB_SIDECAR_YAML}
+${SEED_INIT_YAML}
       containers:
         - name: api
           image: ${IMAGE}
@@ -315,7 +423,9 @@ ${INIT_CONTAINERS}
             - name: MOCK_IO_URL
               value: "http://mock-io.manybench.svc.cluster.local:8081/authorize"
             - name: DB_MAX_CONNS
-              value: "25"${EXTRA_API_ENV}
+              value: "${DB_MAX_CONNS}"
+            - name: DB_TLS
+              value: "${DB_TLS}"${EXTRA_API_ENV}
           readinessProbe:
             httpGet:
               path: /health
@@ -329,6 +439,192 @@ ${INIT_CONTAINERS}
       volumes:
         - name: data
           emptyDir: {}${EXTRA_VOLUMES}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: manybench-api
+  namespace: manybench
+spec:
+  selector:
+    app: manybench-api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+YAML
+
+  $KUBECTL -n manybench rollout status deployment/manybench-api --timeout=300s
+  exit 0
+fi
+
+# ==================== 2-POD ISOLATED TOPOLOGY (k8s-pod / k8s-gke-sim) ====================
+API_POD_CPU="${API_POD_CPU:-500m}"
+DB_POD_CPU="${DB_POD_CPU:-500m}"
+DB_POD_MEM="${DB_POD_MEM:-1024Mi}"
+if [ "$STACK" = "java-spring" ]; then
+  API_POD_MEM="${API_POD_MEM:-1024Mi}"
+else
+  API_POD_MEM="${API_POD_MEM:-512Mi}"
+fi
+
+DB_PORT=5432
+case "$DB_DRIVER" in
+  postgres) DB_PORT=5432 ;;
+  mysql)    DB_PORT=3306 ;;
+  mongodb)  DB_PORT=27017 ;;
+esac
+
+NETEM_INIT=""
+if [ "$TOPOLOGY" = "k8s-gke-sim" ]; then
+  NETEM_INIT=$(cat <<NETEOF
+        - name: netem-delay
+          image: alpine:3.21
+          securityContext:
+            capabilities:
+              add: ["NET_ADMIN"]
+          command:
+            - sh
+            - -c
+            - |
+              apk add --no-cache iproute2 >/dev/null
+              tc qdisc replace dev eth0 root netem delay ${NETEM_DELAY} ${NETEM_JITTER}
+              tc qdisc show dev eth0
+NETEOF
+)
+fi
+
+DB_INIT_BLOCK=""
+if [ -n "$PG_CERT_INIT" ] || [ -n "$NETEM_INIT" ]; then
+  DB_INIT_BLOCK="      initContainers:
+${PG_CERT_INIT}
+${NETEM_INIT}"
+fi
+
+DB_CONTAINER_YAML="$(render_db_container false)"
+
+cat <<YAML | $KUBECTL apply -f -
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: manybench-db
+  namespace: manybench
+  labels:
+    app: manybench-db
+    db: ${DB_DRIVER}
+    db_mode: ${DB_MODE}
+    topology: ${TOPOLOGY}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: manybench-db
+  template:
+    metadata:
+      labels:
+        app: manybench-db
+        db: ${DB_DRIVER}
+        db_mode: ${DB_MODE}
+        topology: ${TOPOLOGY}
+    spec:
+${DB_INIT_BLOCK}
+      containers:
+${DB_CONTAINER_YAML}
+      volumes:
+        - name: dbdata
+          emptyDir: {}${PG_CERT_VOL}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: manybench-db
+  namespace: manybench
+spec:
+  selector:
+    app: manybench-db
+  ports:
+    - name: db
+      port: ${DB_PORT}
+      targetPort: ${DB_PORT}
+YAML
+
+$KUBECTL -n manybench rollout status deployment/manybench-db --timeout=300s
+
+SEED_INIT_YAML="$(render_seed_init)"
+
+cat <<YAML | $KUBECTL apply -f -
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: manybench-api
+  namespace: manybench
+  labels:
+    app: manybench-api
+    stack: ${STACK}
+    db: ${DB_DRIVER}
+    db_mode: ${DB_MODE}
+    topology: ${TOPOLOGY}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: manybench-api
+  template:
+    metadata:
+      labels:
+        app: manybench-api
+        stack: ${STACK}
+        db: ${DB_DRIVER}
+        db_mode: ${DB_MODE}
+        topology: ${TOPOLOGY}
+    spec:
+      initContainers:
+${SEED_INIT_YAML}
+      containers:
+        - name: api
+          image: ${IMAGE}
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "128Mi"
+            limits:
+              cpu: "${API_POD_CPU}"
+              memory: "${API_POD_MEM}"
+          env:
+            - name: PORT
+              value: "8080"
+            - name: DB_DRIVER
+              value: "${DB_DRIVER}"
+            - name: DATABASE_URL
+              value: "${DATABASE_URL}"
+            - name: UPLOAD_DIR
+              value: "/data/uploads"
+            - name: MOCK_IO_URL
+              value: "http://mock-io.manybench.svc.cluster.local:8081/authorize"
+            - name: DB_MAX_CONNS
+              value: "${DB_MAX_CONNS}"
+            - name: DB_TLS
+              value: "${DB_TLS}"${EXTRA_API_ENV}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 2
+            periodSeconds: 2
+            failureThreshold: 60
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

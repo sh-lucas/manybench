@@ -197,26 +197,22 @@ async fn execute_batch(pool: &SqlitePool, batch: &mut Vec<BatchOp>) {
     let mut outcomes = Vec::with_capacity(batch.len());
     let mut any_ok = false;
 
-    for (idx, op) in batch.drain(..).enumerate() {
-        let sp = format!("sp_{idx}");
-        if let Err(e) = sqlx::query(&format!("SAVEPOINT {sp}"))
-            .execute(&mut *tx)
-            .await
-        {
+    for op in batch.drain(..) {
+        if let Err(e) = sqlx::query("SAVEPOINT mb_sp").execute(&mut *tx).await {
             fail_op(op, &format!("savepoint: {e}"));
             continue;
         }
 
         let outcome = run_op(&mut *tx, op).await;
         if outcome.is_ok() {
-            if let Err(e) = sqlx::query(&format!("RELEASE SAVEPOINT {sp}"))
+            if let Err(e) = sqlx::query("RELEASE SAVEPOINT mb_sp")
                 .execute(&mut *tx)
                 .await
             {
-                let _ = sqlx::query(&format!("ROLLBACK TO SAVEPOINT {sp}"))
+                let _ = sqlx::query("ROLLBACK TO SAVEPOINT mb_sp")
                     .execute(&mut *tx)
                     .await;
-                let _ = sqlx::query(&format!("RELEASE SAVEPOINT {sp}"))
+                let _ = sqlx::query("RELEASE SAVEPOINT mb_sp")
                     .execute(&mut *tx)
                     .await;
                 outcome.deliver_commit_err(&format!("release savepoint: {e}"));
@@ -224,10 +220,10 @@ async fn execute_batch(pool: &SqlitePool, batch: &mut Vec<BatchOp>) {
             }
             any_ok = true;
         } else {
-            let _ = sqlx::query(&format!("ROLLBACK TO SAVEPOINT {sp}"))
+            let _ = sqlx::query("ROLLBACK TO SAVEPOINT mb_sp")
                 .execute(&mut *tx)
                 .await;
-            let _ = sqlx::query(&format!("RELEASE SAVEPOINT {sp}"))
+            let _ = sqlx::query("RELEASE SAVEPOINT mb_sp")
                 .execute(&mut *tx)
                 .await;
         }

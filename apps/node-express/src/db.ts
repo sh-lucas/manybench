@@ -21,20 +21,26 @@ export interface Tx {
 
 export interface Db extends Tx {
   readonly driver: DbDriver;
+  executeGet<T = any>(sql: string, params?: unknown[]): Promise<T | null>;
   transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
   streamQuery<T = any>(sql: string, params?: unknown[]): AsyncIterable<T>;
+  streamQueryBatch<T = any>(sql: string, params?: unknown[], batchSize?: number): AsyncIterable<T[]>;
   close(): Promise<void>;
 }
 
-const SQLITE_PRAGMAS = [
-  'PRAGMA journal_mode = WAL;',
-  'PRAGMA synchronous = NORMAL;',
-  'PRAGMA busy_timeout = 5000;',
-  'PRAGMA foreign_keys = ON;',
-  'PRAGMA cache_size = -32000;',
-  'PRAGMA temp_store = MEMORY;',
-  'PRAGMA mmap_size = 1073741824;',
-].join('\n');
+function buildSqlitePragmas(config: Config): string {
+  return [
+    'PRAGMA journal_mode = WAL;',
+    `PRAGMA synchronous = ${config.sqliteSyncMode};`,
+    'PRAGMA busy_timeout = 5000;',
+    'PRAGMA foreign_keys = ON;',
+    `PRAGMA cache_size = -${config.sqliteCacheKb};`,
+    'PRAGMA temp_store = MEMORY;',
+    'PRAGMA mmap_size = 1073741824;',
+    'PRAGMA wal_autocheckpoint = 0;',
+    'PRAGMA journal_size_limit = 67108864;',
+  ].join('\n');
+}
 
 function sqliteParams(params: unknown[] | undefined): unknown[] {
   if (!params) return [];
@@ -77,53 +83,101 @@ class SqliteDb implements Db {
   readonly driver = 'sqlite' as const;
   private readonly writer: Database.Database;
   private readonly reader: Database.Database;
+  private readonly ckptConn: Database.Database | null;
+  private readonly ckptTimer: NodeJS.Timeout | null;
+  private readonly writerStmts = new Map<string, Database.Statement>();
+  private readonly readerStmts = new Map<string, Database.Statement>();
   private readonly writeMutex = new Mutex();
   private closed = false;
 
-  constructor(writer: Database.Database, reader: Database.Database) {
+  constructor(
+    writer: Database.Database,
+    reader: Database.Database,
+    ckptConn: Database.Database | null = null,
+    checkpointIntervalMs = 0,
+  ) {
     this.writer = writer;
     this.reader = reader;
+    this.ckptConn = ckptConn;
+    if (ckptConn && checkpointIntervalMs > 0) {
+      this.ckptTimer = setInterval(() => {
+        if (this.closed) return;
+        try {
+          ckptConn.pragma('wal_checkpoint(PASSIVE)');
+        } catch (err) {
+          console.error('sqlite checkpoint error:', err);
+        }
+      }, checkpointIntervalMs);
+      this.ckptTimer.unref();
+    } else {
+      this.ckptTimer = null;
+    }
+  }
+
+  private prepareWriter(sql: string): Database.Statement {
+    let stmt = this.writerStmts.get(sql);
+    if (!stmt) {
+      stmt = this.writer.prepare(sql);
+      this.writerStmts.set(sql, stmt);
+    }
+    return stmt;
+  }
+
+  private prepareReader(sql: string): Database.Statement {
+    let stmt = this.readerStmts.get(sql);
+    if (!stmt) {
+      stmt = this.reader.prepare(sql);
+      this.readerStmts.set(sql, stmt);
+    }
+    return stmt;
   }
 
   private makeWriterTx(): Tx {
     return {
       query: async <T = any>(sql: string, params?: unknown[]): Promise<T[]> => {
-        return this.writer.prepare(sql).all(...sqliteParams(params)) as T[];
+        return this.prepareWriter(sql).all(...sqliteParams(params)) as T[];
       },
       get: async <T = any>(sql: string, params?: unknown[]): Promise<T | null> => {
-        const row = this.writer.prepare(sql).get(...sqliteParams(params));
+        const row = this.prepareWriter(sql).get(...sqliteParams(params));
         return (row as T | undefined) ?? null;
       },
       execute: async (sql: string, params?: unknown[]): Promise<RunResult> => {
-        const info = this.writer.prepare(sql).run(...sqliteParams(params));
+        const info = this.prepareWriter(sql).run(...sqliteParams(params));
         return { changes: info.changes, lastInsertRowid: Number(info.lastInsertRowid) };
       },
       insert: async (sql: string, params?: unknown[]): Promise<number> => {
-        const info = this.writer.prepare(sql).run(...sqliteParams(params));
+        const info = this.prepareWriter(sql).run(...sqliteParams(params));
         return Number(info.lastInsertRowid);
       },
     };
   }
 
   async query<T = any>(sql: string, params?: unknown[]): Promise<T[]> {
-    return this.reader.prepare(sql).all(...sqliteParams(params)) as T[];
+    return this.prepareReader(sql).all(...sqliteParams(params)) as T[];
   }
 
   async get<T = any>(sql: string, params?: unknown[]): Promise<T | null> {
-    const row = this.reader.prepare(sql).get(...sqliteParams(params));
+    const row = this.prepareReader(sql).get(...sqliteParams(params));
     return (row as T | undefined) ?? null;
+  }
+
+  async executeGet<T = any>(sql: string, params?: unknown[]): Promise<T | null> {
+    return this.writeMutex.runExclusive(() => {
+      const row = this.prepareWriter(sql).get(...sqliteParams(params));
+      return (row as T | undefined) ?? null;
+    });
   }
 
   async execute(sql: string, params?: unknown[]): Promise<RunResult> {
     return this.writeMutex.runExclusive(() => {
-      const info = this.writer.prepare(sql).run(...sqliteParams(params));
+      const info = this.prepareWriter(sql).run(...sqliteParams(params));
       return { changes: info.changes, lastInsertRowid: Number(info.lastInsertRowid) };
     });
   }
 
   async insert(sql: string, params?: unknown[]): Promise<number> {
     return this.writeMutex.runExclusive(() => {
-      const info = this.writer.prepare(sql).run(...sqliteParams(params));
+      const info = this.prepareWriter(sql).run(...sqliteParams(params));
       return Number(info.lastInsertRowid);
     });
   }
@@ -147,15 +201,43 @@ class SqliteDb implements Db {
   }
 
   async *streamQuery<T = any>(sql: string, params?: unknown[]): AsyncIterable<T> {
+    // Use a fresh Statement per stream so concurrent CSV exports never collide on a busy Statement.
     const stmt = this.reader.prepare(sql);
     for (const row of stmt.iterate(...sqliteParams(params))) {
       yield row as T;
     }
   }
 
+  async *streamQueryBatch<T = any>(
+    sql: string,
+    params?: unknown[],
+    batchSize = 512,
+  ): AsyncIterable<T[]> {
+    // Use a fresh Statement per stream so concurrent CSV exports never collide on a busy Statement.
+    const stmt = this.reader.prepare(sql);
+    const size = Math.max(1, batchSize);
+    let batch: T[] = [];
+    for (const row of stmt.iterate(...sqliteParams(params))) {
+      batch.push(row as T);
+      if (batch.length >= size) {
+        yield batch;
+        batch = [];
+      }
+    }
+    if (batch.length > 0) {
+      yield batch;
+    }
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    if (this.ckptTimer) {
+      clearInterval(this.ckptTimer);
+    }
+    this.writerStmts.clear();
+    this.readerStmts.clear();
+    this.ckptConn?.close();
     this.writer.close();
     this.reader.close();
   }
@@ -166,52 +248,80 @@ function toPgPlaceholders(sql: string): string {
   return sql.replace(/\?/g, () => `$${++index}`);
 }
 
+interface PreparedPgEntry {
+  name: string;
+  text: string;
+}
+
 class PostgresDb implements Db {
+  private static readonly MAX_NAMED_STMTS = 256;
   readonly driver = 'postgres' as const;
   private readonly pool: pg.Pool;
+  private readonly stmtCache = new Map<string, PreparedPgEntry>();
+  private nextStmtId = 1;
 
   constructor(pool: pg.Pool) {
     this.pool = pool;
   }
 
+  private queryConfig(sql: string, params?: unknown[], returningId = false): pg.QueryConfig {
+    const key = returningId ? `${sql}\0RETURNING` : sql;
+    let entry = this.stmtCache.get(key);
+    if (!entry) {
+      const base = toPgPlaceholders(sql);
+      const text = returningId ? `${base} RETURNING id` : base;
+      if (this.stmtCache.size < PostgresDb.MAX_NAMED_STMTS) {
+        entry = { name: `mb_stmt_${this.nextStmtId++}`, text };
+        this.stmtCache.set(key, entry);
+      } else {
+        return { text, values: params as any[] };
+      }
+    }
+    return { name: entry.name, text: entry.text, values: params as any[] };
+  }
+
   private makeClientTx(client: pg.PoolClient): Tx {
     return {
       query: async <T = any>(sql: string, params?: unknown[]): Promise<T[]> => {
-        const res = await client.query(toPgPlaceholders(sql), params as any[]);
+        const res = await client.query(this.queryConfig(sql, params));
         return res.rows as T[];
       },
       get: async <T = any>(sql: string, params?: unknown[]): Promise<T | null> => {
-        const res = await client.query(toPgPlaceholders(sql), params as any[]);
+        const res = await client.query(this.queryConfig(sql, params));
         return (res.rows[0] as T | undefined) ?? null;
       },
       execute: async (sql: string, params?: unknown[]): Promise<RunResult> => {
-        const res = await client.query(toPgPlaceholders(sql), params as any[]);
+        const res = await client.query(this.queryConfig(sql, params));
         return { changes: res.rowCount ?? 0, lastInsertRowid: 0 };
       },
       insert: async (sql: string, params?: unknown[]): Promise<number> => {
-        const res = await client.query(`${toPgPlaceholders(sql)} RETURNING id`, params as any[]);
+        const res = await client.query(this.queryConfig(sql, params, true));
         return Number(res.rows[0].id);
       },
     };
   }
 
   async query<T = any>(sql: string, params?: unknown[]): Promise<T[]> {
-    const res = await this.pool.query(toPgPlaceholders(sql), params as any[]);
+    const res = await this.pool.query(this.queryConfig(sql, params));
     return res.rows as T[];
   }
 
   async get<T = any>(sql: string, params?: unknown[]): Promise<T | null> {
-    const res = await this.pool.query(toPgPlaceholders(sql), params as any[]);
+    const res = await this.pool.query(this.queryConfig(sql, params));
     return (res.rows[0] as T | undefined) ?? null;
   }
 
+  async executeGet<T = any>(sql: string, params?: unknown[]): Promise<T | null> {
+    return this.get<T>(sql, params);
+  }
+
   async execute(sql: string, params?: unknown[]): Promise<RunResult> {
-    const res = await this.pool.query(toPgPlaceholders(sql), params as any[]);
+    const res = await this.pool.query(this.queryConfig(sql, params));
     return { changes: res.rowCount ?? 0, lastInsertRowid: 0 };
   }
 
   async insert(sql: string, params?: unknown[]): Promise<number> {
-    const res = await this.pool.query(`${toPgPlaceholders(sql)} RETURNING id`, params as any[]);
+    const res = await this.pool.query(this.queryConfig(sql, params, true));
     return Number(res.rows[0].id);
   }
 
@@ -236,11 +346,38 @@ class PostgresDb implements Db {
 
   async *streamQuery<T = any>(sql: string, params?: unknown[]): AsyncIterable<T> {
     const client = await this.pool.connect();
-    const qs = new QueryStream(toPgPlaceholders(sql), params as any[], { batchSize: 1000 });
+    const qs = new QueryStream(toPgPlaceholders(sql), params as any[], { batchSize: 2000 });
     const stream = client.query(qs);
     try {
       for await (const row of stream) {
         yield row as T;
+      }
+    } finally {
+      stream.destroy();
+      client.release();
+    }
+  }
+
+  async *streamQueryBatch<T = any>(
+    sql: string,
+    params?: unknown[],
+    batchSize = 2000,
+  ): AsyncIterable<T[]> {
+    const client = await this.pool.connect();
+    const qs = new QueryStream(toPgPlaceholders(sql), params as any[], { batchSize: 2000 });
+    const stream = client.query(qs);
+    const size = Math.max(1, batchSize);
+    try {
+      let batch: T[] = [];
+      for await (const row of stream) {
+        batch.push(row as T);
+        if (batch.length >= size) {
+          yield batch;
+          batch = [];
+        }
+      }
+      if (batch.length > 0) {
+        yield batch;
       }
     } finally {
       stream.destroy();
@@ -302,6 +439,10 @@ class MysqlDb implements Db {
     return arr[0] ?? null;
   }
 
+  async executeGet<T = any>(sql: string, params?: unknown[]): Promise<T | null> {
+    return this.get<T>(sql, params);
+  }
+
   async execute(sql: string, params?: unknown[]): Promise<RunResult> {
     const [result] = await this.pool.query(sql, params);
     const header = result as mysql.ResultSetHeader;
@@ -346,8 +487,57 @@ class MysqlDb implements Db {
     }
   }
 
+  async *streamQueryBatch<T = any>(
+    sql: string,
+    params?: unknown[],
+    batchSize = 512,
+  ): AsyncIterable<T[]> {
+    const conn = await this.pool.getConnection();
+    const rawConn = (conn as unknown as { connection: { query: (s: string, p?: unknown[]) => { stream: (opts?: Record<string, unknown>) => AsyncIterable<T> & { destroy?: () => void } } } }).connection;
+    const stream = rawConn.query(sql, params).stream({ highWaterMark: 1000 });
+    const size = Math.max(1, batchSize);
+    try {
+      let batch: T[] = [];
+      for await (const row of stream) {
+        batch.push(row as T);
+        if (batch.length >= size) {
+          yield batch;
+          batch = [];
+        }
+      }
+      if (batch.length > 0) {
+        yield batch;
+      }
+    } finally {
+      stream.destroy?.();
+      conn.release();
+    }
+  }
+
   async close(): Promise<void> {
     await this.pool.end();
+  }
+}
+
+function normalizePgUrlAndSsl(
+  rawUrl: string,
+  dbTls: boolean,
+): { connectionString: string; ssl: false | { rejectUnauthorized: false } } {
+  try {
+    const u = new URL(rawUrl);
+    const mode = (u.searchParams.get('sslmode') ?? '').toLowerCase();
+    const wantsTls = dbTls || (mode !== '' && mode !== 'disable');
+    // Strip sslmode so pg-connection-string v2 doesn't override ssl with verify-full on self-signed certs.
+    u.searchParams.delete('sslmode');
+    return {
+      connectionString: u.toString(),
+      ssl: wantsTls ? { rejectUnauthorized: false } : false,
+    };
+  } catch {
+    return {
+      connectionString: rawUrl,
+      ssl: dbTls ? { rejectUnauthorized: false } : false,
+    };
   }
 }
 
@@ -357,23 +547,33 @@ export async function createDb(config: Config): Promise<Db> {
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
+    const pragmas = buildSqlitePragmas(config);
     const writer = new Database(dbPath);
-    writer.exec(SQLITE_PRAGMAS);
+    writer.exec(pragmas);
     writer.exec(SQLITE_SCHEMA);
 
     const reader = new Database(dbPath);
-    reader.exec(SQLITE_PRAGMAS);
+    reader.exec(pragmas);
     reader.pragma('query_only = ON');
 
-    return new SqliteDb(writer, reader);
+    let ckptConn: Database.Database | null = null;
+    if (dbPath !== ':memory:' && config.sqliteCheckpointIntervalMs > 0) {
+      ckptConn = new Database(dbPath);
+      ckptConn.pragma('busy_timeout = 5000');
+    }
+
+    return new SqliteDb(writer, reader, ckptConn, config.sqliteCheckpointIntervalMs);
   }
 
   if (config.dbDriver === 'postgres') {
     pg.types.setTypeParser(20, (value) => Number(value));
-    const pool = new pg.Pool({
-      connectionString: config.databaseUrl,
+    const { connectionString, ssl } = normalizePgUrlAndSsl(config.databaseUrl, config.dbTls);
+    const poolConfig: pg.PoolConfig = {
+      connectionString,
       max: config.dbMaxConns,
-    });
+      ssl,
+    };
+    const pool = new pg.Pool(poolConfig);
     pool.on('error', (err) => {
       console.error('postgres pool error:', err);
     });
@@ -383,7 +583,7 @@ export async function createDb(config: Config): Promise<Db> {
 
   if (config.dbDriver === 'mysql') {
     const u = new URL(config.databaseUrl);
-    const pool = mysql.createPool({
+    const poolConfig: mysql.PoolOptions = {
       host: u.hostname || 'localhost',
       port: u.port ? Number(u.port) : 3306,
       user: decodeURIComponent(u.username),
@@ -393,7 +593,11 @@ export async function createDb(config: Config): Promise<Db> {
       waitForConnections: true,
       queueLimit: 0,
       timezone: 'Z',
-    });
+    };
+    if (config.dbTls) {
+      poolConfig.ssl = { rejectUnauthorized: false };
+    }
+    const pool = mysql.createPool(poolConfig);
     for (const stmt of splitSqlStatements(MYSQL_SCHEMA)) {
       await pool.query(stmt);
     }

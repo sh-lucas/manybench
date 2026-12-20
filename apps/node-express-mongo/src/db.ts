@@ -48,6 +48,7 @@ export class MongoDb {
         { key: { id: 1 }, name: 'id_1', unique: true },
         { key: { email: 1 }, name: 'email_1', unique: true },
         { key: { region: 1 }, name: 'region_1' },
+        { key: { tier: 1 }, name: 'tier_1' },
       ]),
       this.collection('products').createIndexes([
         { key: { id: 1 }, name: 'id_1', unique: true },

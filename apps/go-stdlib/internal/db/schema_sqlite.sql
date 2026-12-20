@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_region ON users(region);
+CREATE INDEX IF NOT EXISTS idx_users_tier ON users(tier);
 
 CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -47,7 +48,8 @@ CREATE TRIGGER IF NOT EXISTS products_ad AFTER DELETE ON products BEGIN
     INSERT INTO products_fts(products_fts, rowid, name, description) VALUES('delete', old.id, old.name, old.description);
 END;
 
-CREATE TRIGGER IF NOT EXISTS products_au AFTER UPDATE ON products BEGIN
+CREATE TRIGGER IF NOT EXISTS products_au AFTER UPDATE OF name, description ON products
+WHEN old.name IS NOT new.name OR old.description IS NOT new.description BEGIN
     INSERT INTO products_fts(products_fts, rowid, name, description) VALUES('delete', old.id, old.name, old.description);
     INSERT INTO products_fts(rowid, name, description) VALUES (new.id, new.name, new.description);
 END;
