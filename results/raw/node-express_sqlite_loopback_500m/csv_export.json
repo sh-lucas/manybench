@@ -1,0 +1,72 @@
+{
+  "meta": {
+    "stack": "node-express",
+    "db": "sqlite",
+    "db_mode": "durable",
+    "topology": "sidecar",
+    "net": "loopback",
+    "cpu_limit": "500m",
+    "shared_pod": true,
+    "label": "node-express_sqlite_loopback_500m"
+  },
+  "load": {
+    "scenario": "csv_export",
+    "target_url": "http://10.43.3.33:8080",
+    "concurrency": 4,
+    "warmup_sec": 0,
+    "duration_sec": 20.001,
+    "total_reqs": 21,
+    "success_reqs": 21,
+    "error_reqs": 0,
+    "status_counts": {
+      "200": 21
+    },
+    "rps": 1.05,
+    "success_rps": 1.05,
+    "bytes_read": 134359596,
+    "mb_per_sec": 6.41,
+    "latency_ms_mean": 3440.25,
+    "latency_ms_p50": 3681.543,
+    "latency_ms_p90": 3789.114,
+    "latency_ms_p95": 3798.091,
+    "latency_ms_p99": 6485.354,
+    "latency_ms_max": 6485.354
+  },
+  "telemetry": {
+    "window_sec": 20.248,
+    "cores_denom_sec": 20.248,
+    "vm_cpu_pct": 33.85,
+    "api": {
+      "usage_usec": 10055111,
+      "user_usec": 9586308,
+      "system_usec": 468803,
+      "avg_cores": 0.4966,
+      "cpu_usec_per_req": 478814.81,
+      "nr_periods": 201,
+      "nr_throttled": 200,
+      "throttled_pct": 99.5,
+      "throttled_usec": 5142609,
+      "mem_current_mb": 66.18,
+      "mem_peak_mb": 69.37,
+      "mem_anon_mb": 63.3,
+      "mem_file_mb": 0.21
+    },
+    "db": null,
+    "pod": {
+      "usage_usec": 10055111,
+      "user_usec": 9587361,
+      "system_usec": 467750,
+      "avg_cores": 0.4966,
+      "cpu_usec_per_req": 478814.81,
+      "nr_periods": 202,
+      "nr_throttled": 201,
+      "throttled_pct": 99.5,
+      "throttled_usec": 12270544,
+      "mem_current_mb": 77.35,
+      "mem_peak_mb": 80.54,
+      "mem_anon_mb": 63.34,
+      "mem_file_mb": 11.1
+    },
+    "total_cpu_usec_per_req": 478814.81
+  }
+}
