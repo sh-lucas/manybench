@@ -246,10 +246,11 @@ ${res_block}
             - "--innodb-buffer-pool-size=256M"
             - "--innodb-redo-log-capacity=64M"
             - "--innodb-flush-method=O_DIRECT"
-            - "--sort-buffer-size=4M"
-            - "--join-buffer-size=4M"
-            - "--tmp-table-size=32M"
-            - "--max-heap-table-size=32M"
+            - "--sort-buffer-size=2M"
+            - "--join-buffer-size=2M"
+            - "--tmp-table-size=16M"
+            - "--max-heap-table-size=16M"
+            - "--temptable-max-ram=128M"
             - "--max-connections=150"
             - "--innodb-flush-log-at-trx-commit=${MYSQL_FLUSH_VAL}"
           env:
@@ -461,7 +462,7 @@ fi
 # ==================== 2-POD ISOLATED TOPOLOGY (k8s-pod / k8s-gke-sim) ====================
 API_POD_CPU="${API_POD_CPU:-500m}"
 DB_POD_CPU="${DB_POD_CPU:-500m}"
-DB_POD_MEM="${DB_POD_MEM:-1024Mi}"
+DB_POD_MEM="${DB_POD_MEM:-1280Mi}"
 if [ "$STACK" = "java-spring" ]; then
   API_POD_MEM="${API_POD_MEM:-1024Mi}"
 else
