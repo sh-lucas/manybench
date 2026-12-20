@@ -1,0 +1,72 @@
+{
+  "meta": {
+    "stack": "rust-poem",
+    "db": "sqlite",
+    "db_mode": "full",
+    "topology": "sidecar",
+    "net": "loopback",
+    "cpu_limit": "1000m",
+    "shared_pod": true,
+    "label": "rust-poem_sqlite-full_loopback_1000m"
+  },
+  "load": {
+    "scenario": "io_in_tx",
+    "target_url": "http://10.43.3.33:8080",
+    "concurrency": 24,
+    "warmup_sec": 0,
+    "duration_sec": 12.001,
+    "total_reqs": 388,
+    "success_reqs": 388,
+    "error_reqs": 0,
+    "status_counts": {
+      "201": 388
+    },
+    "rps": 32.33,
+    "success_rps": 32.33,
+    "bytes_read": 65220,
+    "mb_per_sec": 0.01,
+    "latency_ms_mean": 720.401,
+    "latency_ms_p50": 727.045,
+    "latency_ms_p90": 754.69,
+    "latency_ms_p95": 763.202,
+    "latency_ms_p99": 847.228,
+    "latency_ms_max": 938.152
+  },
+  "telemetry": {
+    "window_sec": 12.511,
+    "cores_denom_sec": 12.511,
+    "vm_cpu_pct": 13.43,
+    "api": {
+      "usage_usec": 485258,
+      "user_usec": 46085,
+      "system_usec": 439173,
+      "avg_cores": 0.0388,
+      "cpu_usec_per_req": 1250.66,
+      "nr_periods": 122,
+      "nr_throttled": 0,
+      "throttled_pct": 0.0,
+      "throttled_usec": 0,
+      "mem_current_mb": 143.95,
+      "mem_peak_mb": 247.69,
+      "mem_anon_mb": 33.59,
+      "mem_file_mb": 108.96
+    },
+    "db": null,
+    "pod": {
+      "usage_usec": 485258,
+      "user_usec": 37210,
+      "system_usec": 448048,
+      "avg_cores": 0.0388,
+      "cpu_usec_per_req": 1250.66,
+      "nr_periods": 122,
+      "nr_throttled": 0,
+      "throttled_pct": 0.0,
+      "throttled_usec": 0,
+      "mem_current_mb": 155.12,
+      "mem_peak_mb": 258.86,
+      "mem_anon_mb": 33.62,
+      "mem_file_mb": 119.86
+    },
+    "total_cpu_usec_per_req": 1250.66
+  }
+}
