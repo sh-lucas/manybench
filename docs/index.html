@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=3.2" />
+  <link rel="stylesheet" href="styles.css?v=3.3" />
 </head>
 <body>
   <header class="site-header">
@@ -38,15 +38,20 @@
   <main class="container main-content">
     <!-- ==================== APRESENTAÇÃO ==================== -->
     <section id="panel-apresentacao" class="tab-panel active" role="tabpanel" aria-labelledby="tab-apresentacao">
-      <nav class="anchor-nav" aria-label="Seções da apresentação">
-        <a href="#sec-mixed">01 Carga mista</a>
-        <a href="#sec-arquiteturas">02 Arquiteturas</a>
-        <a href="#sec-linguagens">03 Linguagens</a>
-        <a href="#sec-bancos">04 Bancos</a>
-        <a href="#sec-durabilidade">05 Durabilidade</a>
-        <a href="#sec-metodologia">06 Guia &amp; Metodologia</a>
-      </nav>
+      <div class="pres-layout">
+        <aside class="side-toc" aria-label="Seções da apresentação">
+          <nav class="side-toc-nav" id="side-toc-nav">
+            <a href="#sec-resumo" class="active">Resumo</a>
+            <a href="#sec-mixed">01 Carga mista</a>
+            <a href="#sec-arquiteturas">02 Arquiteturas</a>
+            <a href="#sec-linguagens">03 Linguagens</a>
+            <a href="#sec-bancos">04 Bancos</a>
+            <a href="#sec-durabilidade">05 Durabilidade</a>
+            <a href="#sec-metodologia">06 Guia &amp; Metodologia</a>
+          </nav>
+        </aside>
 
+        <div class="pres-main">
       <!-- KPIs -->
       <section id="sec-resumo" class="section section-compact">
         <div class="stat-strip" id="stat-strip"></div>
@@ -368,6 +373,8 @@
           </div>
         </details>
       </section>
+        </div>
+      </div>
     </section>
 
     <!-- ==================== EXPLORADOR ==================== -->
@@ -555,7 +562,7 @@
 
   <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
 
-  <script src="data.js?v=3.2"></script>
-  <script src="app.js?v=3.2"></script>
+  <script src="data.js?v=3.3"></script>
+  <script src="app.js?v=3.3"></script>
 </body>
 </html>

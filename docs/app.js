@@ -1542,10 +1542,40 @@
     };
   }
 
+  function initSideToc() {
+    const nav = document.getElementById("side-toc-nav");
+    if (!nav) return;
+    const links = Array.from(nav.querySelectorAll("a[href^='#']"));
+    const pairs = links
+      .map((a) => ({ a, el: document.getElementById(a.getAttribute("href").slice(1)) }))
+      .filter((p) => p.el);
+    if (!pairs.length) return;
+
+    const setActive = (id) => {
+      pairs.forEach(({ a, el }) => a.classList.toggle("active", el.id === id));
+    };
+
+    links.forEach((a) => {
+      a.addEventListener("click", () => setActive(a.getAttribute("href").slice(1)));
+    });
+
+    const onScroll = () => {
+      const offset = 140;
+      let current = pairs[0].el.id;
+      for (const { el } of pairs) {
+        if (el.getBoundingClientRect().top <= offset) current = el.id;
+      }
+      setActive(current);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+  }
+
   function init() {
     const tabs = initTabs();
     const triggerPrint = setupPrint(tabs);
     renderStatic();
+    initSideToc();
 
     // 01. Mixed workload overview
     bindSeg("mixed-scope", (v) => { st.mixedScope = v; renderMixedOverview(); });
