@@ -1,159 +1,206 @@
-# ManyBench — Full Benchmark Report (v3: Checkpoint Parity, Fair Drivers, Complex Reads, Mixed Workload & 2-Pod GKE Network)
+# ManyBench — Full Benchmark Report (v4: Native C SQLite Drivers, Planner Parity & Realistic Mixed Workload)
 
-**45 configurations · 410 measured scenario runs · ARM64 K3s with cgroup v2 Pod + Container telemetry · Peak VM CPU 90.7% (zero host saturation) · 0 errors across all 407 SQL runs**
+**55 configurations · 480 measured scenario runs · ARM64 K3s with cgroup v2 Pod + Container telemetry · Peak VM CPU 91.3% (zero host saturation) · 0 errors across all 469 SQL runs**
 
-This v3 report resolves every major fairness distortion discovered in v2 across **SQLite**, **PostgreSQL 17**, **MySQL 8.4**, and **MongoDB 8**, adds **2 complex analytical read endpoints** (`analytics_report` multi-table aggregation + `top_products` CTE/window functions), introduces a **30-second general `mixed_workload`** (70% reads / 20% writes / 10% updates), pairs **strict durability (`FULL`/`on`/`flush=1`)** and **async durability (`NORMAL`/`off`/`flush=2`)** honestly, and adds **isolated 2-Pod Kubernetes networking (`k8s-pod` & `k8s-gke-sim` with TLS + `tc netem 0.6ms` RTT)** alongside `sidecar 1000m` and `SQLite 500m`.
+This v4 report builds directly on v3's checkpoint, schema, and 2-Pod K8s/GKE parity work to resolve the remaining fairness anomalies and add **native C SQLite driver stacks** for Rust and Go:
+1. Adds **`apps/rust-poem-rusqlite`** (Rust + Poem 3 + `rusqlite 0.44` bundled C SQLite) and **`apps/go-stdlib-cgo`** (Go 1.27 `net/http` + `mattn/go-sqlite3` C driver) compiled with the exact same `-O3` SQLite flags used by `better-sqlite3`, enabling a clean apples-to-apples driver comparison against `sqlx-sqlite` and pure-Go `modernc.org/sqlite`.
+2. Fixes the **PostgreSQL 17 generic-plan planner trap** that let TypeORM (`node-nestjs`) beat prepared-statement drivers (`rust-poem`, `go-stdlib`, `node-express`) on `analytics_report` in v3 (`random_page_cost=1.1 → 1.5`, `max_parallel_workers_per_gather=0`, `jit=off`).
+3. Tunes **SQLite read concurrency (`SQLITE_READ_CONNS=4`)** for `1 vCPU` pods and adds a SQLite-only prepared statement cache to `apps/go-stdlib` (`modernc.org/sqlite`).
+4. Rebalances **`mixed_workload`** to a realistic OLTP-dominant production profile: **75% reads (65% simple [45% PK GET + 20% paginated list] + 10% complex [6% FTS + 2.5% join + 1.0% analytics + 0.5% top-products]) / 15% writes (10% ACID orders + 5% product insert) / 10% updates (`PUT`)** — i.e., **90% simple OLTP + 10% search/analytical**.
 
 ---
 
-## 1. Key v3 Fairness Fixes Applied (Empirical Root Causes)
+## 1. Root-Cause Audit & v4 Fairness Fixes
 
-1. **Consistent WAL/Redo Budget (~64 MB) & Out-of-Band Checkpoints:**
-   - **SQLite:** `PRAGMA wal_autocheckpoint = 0`, `PRAGMA journal_size_limit = 67108864` (64 MB), modest page cache (`cache_size = -16000` = 16 MB) + `mmap_size = 1GB`, and a **dedicated background checkpointer connection** running `PRAGMA wal_checkpoint(PASSIVE)` every 5 s (non-blocking for writers, matching Postgres `checkpointer` and MySQL `page_cleaner`). Added `SQLITE_SYNC_MODE=FULL` to compare strict per-commit durability directly against Postgres `synchronous_commit=on` and MySQL `flush=1`.
-   - **PostgreSQL 17:** `max_wal_size=64MB`, `min_wal_size=32MB`, `checkpoint_timeout=30s`, `random_page_cost=1.1`, `max_connections=150` (API pool `DB_MAX_CONNS=50`).
-   - **MySQL 8.4:** `--skip-log-bin` (single-node parity with Postgres's single WAL, eliminating XA 2PC double-fsync), `--performance-schema=OFF`, `--mysqlx=0`, `--skip-name-resolve`, `--innodb-redo-log-capacity=64M`, `--sort-buffer-size=2M`, `--join-buffer-size=2M`, `--tmp-table-size=16M`, `--temptable-max-ram=128M`, `--max-connections=150`.
-2. **Schema & Query Parity (Production Idioms):**
-   - **SQLite:** Fixed `products_au` trigger (`AFTER UPDATE OF name, description ON products WHEN old.name IS NOT new.name OR old.description IS NOT new.description`) so stock decrements in `tx_orders` no longer re-index FTS5 inside the global write lock.
-   - **PostgreSQL:** Replaced expression GIN index with a stored generated column `search_tsv TSVECTOR GENERATED ALWAYS AS (...) STORED` + `GIN(search_tsv)` so `ts_rank()` no longer re-tokenizes every matched row on CPU.
-   - **Driver fixes (keeping `modernc.org/sqlite` in Go and `sqlx` in Rust):** Disabled silent loopback TLS on MySQL in Rust `sqlx` and Java JDBC (controlled explicitly via `DB_TLS`); enabled `InterpolateParams=true` in Go MySQL (eliminating 3 TCP round-trips per query); added HikariCP/MySQL JDBC caching + `@DynamicUpdate` (preserving PG HOT updates) + real JDBC streaming CSV + removed read-only `@Transactional` round-trips in `java-spring`; added prepared statement caching (`better-sqlite3`) and named prepared statements (`pg`) in `node-express`; replaced TypeORM `findOneBy`+`save` double-SELECT and guarded SQLite writes with `runSqliteWriteExclusive` in `node-nestjs`; used static `mb_sp` savepoints in SQLite batchers and positional `&str` CSV decoding in `rust-poem`.
+### A. Why `node-nestjs + PostgreSQL` Beat Rust/Go/Express on `analytics_report` in v3
+Inspecting `EXPLAIN (ANALYZE, BUFFERS)` directly against PostgreSQL 17 on the benchmark node revealed a classic prepared-statement generic-plan cliff:
+- The `analytics_report` query filters `o.status = $1` where `'confirmed'` matches **70% of the 50,000 orders**.
+- Prepared-statement drivers (`sqlx`, `pgx`, `pg` named statements) switch to PostgreSQL's **generic plan** after 5 executions. With unknown `$1`, the planner assumes uniform selectivity (~25%), and under v3's aggressive `random_page_cost = 1.1`, it preferred a non-bitmap `Index Scan` on `idx_orders_status_created` — scanning **35,937 shared buffer hits in 40.1 ms**.
+- TypeORM (`node-nestjs`) sends unnamed queries, so PostgreSQL always built a **custom plan** knowing `'confirmed'` is 70% of the table (**12,510 buffers, 26.7 ms**).
+- **Fix (`k8s/api-deploy.sh`):** Set `random_page_cost=1.5`, `max_parallel_workers_per_gather=0` (eliminates parallel worker launch overhead on a `1.0 vCPU` pod), and `jit=off` (eliminates LLVM JIT spikes on short queries). The generic plan now selects a `Bitmap Heap Scan` (**1,525 shared buffer hits, 25.8 ms**), aligning every PostgreSQL stack at **39.5–43.6 RPS** (`rust-poem` **43.6**, `go-gin` **43.2**, `node-express` **42.6**, `java-spring` **42.6**, `go-stdlib` **42.5**, `node-nestjs` **39.5**) with zero regression on other endpoints.
+
+### B. Native C SQLite Driver Parity & Read-Pool Sizing
+In v3, `node-express` (`better-sqlite3`) beat `rust-poem` (`sqlx-sqlite`) and `go-stdlib` (`modernc.org/sqlite`) on SQLite reads and mixed workloads for three distinct reasons verified via `PRAGMA compile_options` and profiling:
+1. **C compile flags:** `better-sqlite3` ships SQLite 3.53 compiled with `-O3 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_PROGRESS_CALLBACK -DSQLITE_OMIT_SHARED_CACHE -DSQLITE_THREADSAFE=2`. Both `rust-poem-rusqlite` and `go-stdlib-cgo` now build C SQLite with the same optimization flags (`MAX_MMAP_SIZE=1GB`, FTS5, foreign keys).
+2. **Driver architecture:** `sqlx-sqlite` routes every row through a per-row cross-thread channel (`csv_export = 0.9 RPS`); `rust-poem-rusqlite` uses a `Semaphore`-bounded `ReadPool` + `spawn_blocking` + `prepare_cached` and streams CSV in **64 KB chunks** (**11.2 RPS**, **12.4×** faster). `modernc.org/sqlite` is pure-Go transpiled CGo-free code; adding a prepared statement cache to `apps/go-stdlib` lifted its `crud_read` from `7,505 → 10,048 RPS` (+34%), while `go-stdlib-cgo` (`mattn/go-sqlite3`) isolates the exact native C vs pure-Go gap (**2.2–2.4×** faster on `fts_search`, `analytics_report`, and `top_products`).
+3. **1 vCPU cache thrashing:** Reducing `SQLITE_READ_CONNS` from `8 → 4` eliminated L1/L2 page-cache contention on a single core across all SQLite stacks.
+
+### C. Carried-Forward v3 Engine Parity Baseline
+- **Consistent ~64 MB WAL/Redo budget & non-blocking background checkpoints** across SQLite (`wal_autocheckpoint=0`, `journal_size_limit=64MB`, 5 s `PASSIVE` checkpointer), PostgreSQL 17 (`max_wal_size=64MB`, `checkpoint_timeout=30s`), and MySQL 8.4 (`--skip-log-bin`, `--innodb-redo-log-capacity=64M`, `--performance-schema=OFF`).
+- **Schema parity:** SQLite `products_au` FTS5 trigger fires only on `UPDATE OF name, description`; PostgreSQL uses stored generated `search_tsv TSVECTOR` + `GIN(search_tsv)`; MySQL uses `FULLTEXT` and Go `InterpolateParams=true`; explicit `DB_TLS` control across all drivers.
 
 ---
 
 ## 2. Headline Findings
 
-1. **MySQL 8.4 was heavily handicapped by bugs in v2 — in v3 it beats PostgreSQL 17 on simple OLTP, while Postgres dominates analytical SQL:**
-   - MySQL RAM dropped nearly in half (**~600–659 MB → 330–338 MB**).
-   - `crud_read` (`1000m` sidecar): **MySQL `4,487 RPS` (Rust) / `4,477 RPS` (Go)** beats Postgres (`3,809` / `3,882 RPS`, **+15–18%**).
-   - `crud_write` (durable): Rust MySQL jumped **3.7×** (`243 → 896 RPS`), Go MySQL jumped **3.6×** (`257 → 922 RPS`).
-   - `tx_orders`: Durable MySQL (`1,018` Rust / `971` Go) matches/edges durable Postgres (`1,001` / `932`); async MySQL (`1,417` Rust / `1,210` Go) beats async Postgres (`1,158` / `1,059`); and in 2-Pod `k8s-gke-sim`, MySQL (`626` Rust / `602` Go) beats Postgres (`478` / `509`) by **+18–31%**.
-   - `java-spring + MySQL` `crud_read` nearly doubled (**`544 → 1,050 RPS`**), matching `java-spring + Postgres` (`1,034 RPS`).
-   - **Where Postgres still crushes MySQL:** complex/analytical SQL — `fts_search` (**4.4×**, `1,430` vs `328`), `top_products` window functions (**4.4×**, `17.0` vs `3.9`), `analytics_report` (**1.8×**, `27.3` vs `14.8`), `csv_export` (**2.4×**, `5.0` vs `2.1`), and therefore `mixed_workload` (**2.6×**, `216` vs `83 RPS`).
-2. **With fair checkpoints & FTS trigger, SQLite shines on reads, writes, AND mixed workloads — and `Batch FULL` beats durable Postgres with identical strict fsync durability:**
-   - **Mixed Workload (`mixed_workload`, 30s, 70% reads / 20% writes / 10% updates):** **`node-express + SQLite 1000m` (`better-sqlite3` C + stmt cache) is #1 overall at `287.2 RPS` (`p99 = 323 ms`)**, followed by `node-nestjs + SQLite` (`273.1 RPS`, `p99 = 320 ms`), ahead of all Postgres `1000m` sidecars (`207–220 RPS`, `p99 = 1.8–2.1 s`).
-   - Even **`node-express + SQLite 500m`** (half a core!) achieves **`165.7 RPS`** (`p99 = 504 ms`), outperforming every 2-Pod Postgres (`105–130 RPS`) and every `1000m` MySQL (`60–88 RPS`).
-   - **Honest Durability Pairing (`1000m`):**
-     - **Async/Buffered (`NORMAL` vs `PG off` vs `MySQL flush=2`):** Unbatched SQLite `tx_orders` hits `1,400–1,489 RPS` (Go/Node), beating `PG async` (`1,059–1,158`). With SAVEPOINT Batch TX, SQLite hits **`2,661 RPS` (`crud_write`, Rust)** and **`2,621 RPS` (`tx_orders`, Go)** — **2.3× faster than `PG async`**.
-     - **Strict Durable (`FULL` vs `PG on` vs `MySQL flush=1`):** Unbatched `SQLite FULL` drops to **`216–226 RPS`** (single-writer fsync per commit, no group commit). Adding SAVEPOINT Batch TX (`batch-full` = true group commit) jumps **6.7–8.1×** to **`1,490 RPS` (`crud_write`) / `1,840 RPS` (`tx_orders`)** with `p99 = 17.7–22.3 ms`, beating strict durable Postgres (`1,240 / 1,001 RPS`).
-   - **Where SQLite still hits hard structural walls:** `io_in_tx` remains locked at **`29–38 RPS`** across all modes (single global write lock during 25 ms external HTTP), vs **`433–566 RPS`** durable / **`710–789 RPS`** async on Postgres & MySQL. Also `rust-poem` (`sqlx-sqlite`) stays at `0.9 RPS` on `csv_export` due to `sqlx`'s per-row cross-thread channel.
-3. **2-Pod K8s / GKE Simulation (`500m + 500m` + TLS + `0.6 ms` RTT) shows the real cost of splitting API & DB across Kubernetes Pods:**
-   - Moving Postgres from `sidecar 1000m` → `k8s-pod 500m+500m` → `k8s-gke-sim 500m+500m (TLS + 0.6ms)` cuts `rust-poem` `crud_read` (`3,809 → 2,797 → 2,072 RPS`), `tx_orders` (`1,001 → 594 → 478 RPS`), and `mixed_workload` (`216 → 113 → 115 RPS`).
-   - Two compounding factors are visible in cgroup telemetry: (a) **rigid 500m/500m Pod split** caps DB at `0.50` cores on analytical/mixed queries while API uses only `0.02–0.10` cores; (b) **Pod networking + TLS + 0.6 ms RTT** adds CPU & round-trip overhead on multi-query OLTP (`tx_orders` drops another `-16%` to `-20%` from `k8s-pod` to `k8s-gke-sim`).
-4. **PostgreSQL stored `search_tsv` transformed FTS:** `rust-poem + PG` `fts_search` jumped **4.2×** (`340 → 1,430 RPS`), taking the #1 FTS spot overall ahead of SQLite (`1,012 RPS` Node / `685 RPS` Rust).
-5. **MongoDB 8 RS ACID (`1000m` sidecar):** Trailed all 3 SQL engines across every workload (`mixed_workload = 20.7 RPS`, `analytics_report = 1.3 RPS`, `top_products = 0.0 RPS` / 16 timeouts, `csv_export = 0.0 RPS` / connection reset under heavy `$lookup` pressure).
+1. **Native C SQLite drivers in Rust and Go take #1 and #2 overall — beating `better-sqlite3` and every networked DB on `mixed_workload` and reads:**
+   - **`rust-poem-rusqlite`** (`1000m`, 4.1 MB anon RAM): #1 overall on `mixed_workload` (**960.3 RPS** `batch-full` with `p99 = 169.5 ms`, **955.0** `batch`, **937.4** `NORMAL`), `crud_read` (**15,389.8 RPS**), `fts_search` (**1,367.8 RPS** — edging even PostgreSQL!), `join_report` (**1,336.8 RPS**), `csv_export` (**11.2 RPS**, 2.2× faster than `rust-poem + PG`!), `crud_write` batch (**3,160.6 RPS**), and `tx_orders` batch (**3,099.0 RPS**) / `batch-full` (**2,159.6 RPS**).
+   - **`go-stdlib-cgo`** (`1000m`, 8.5 MB anon RAM): #2 overall on `mixed_workload` (**917.1 RPS** `batch-full`, **856.9** `NORMAL`), #1 overall on `analytics_report` (**64.1 RPS**), **10,955.8 RPS** `crud_read`, **1,345.0 RPS** `fts_search` (**2.39×** `modernc`), **986.1 RPS** `join_report`, and **2,632.7 / 1,827.1 RPS** on `tx_orders` (`batch` / `batch-full`).
+   - **`node-express + SQLite`** (`better-sqlite3`, 44.5 MB anon RAM) remains remarkably competitive at **825.3 RPS** `mixed_workload` (`p99 = 180.7 ms`), ahead of `rust-poem (sqlx)` (`671.6 RPS` `NORMAL` / `805.7 RPS` `batch-full`) and `go-stdlib (modernc)` (`460.7 RPS`).
+   - Even at **`500m` (half a core!)**, SQLite (`node-express` **504.4**, `rust-poem-rusqlite` **471.9**, `go-stdlib-cgo` **432.3 RPS**) beats every 2-Pod PostgreSQL (`310–385 RPS`) and every `1000m` MySQL (`165–314 RPS`).
+2. **PostgreSQL 17 is the undisputed networked-DB king for mixed workloads and analytical SQL — and planner parity restored fair language rankings:**
+   - On `mixed_workload` (`1000m` sidecar durable), PostgreSQL hits **633.4 RPS** (`rust-poem`), **627.7 RPS** (`go-stdlib`), **593.1 RPS** (`go-gin`), **589.5 RPS** (`node-express`), **477.0 RPS** (`node-nestjs`), and **367.2 RPS** (`java-spring`) — **2.0–2.2× faster than MySQL 8.4** (`281–314 RPS`) and **8.7× faster than MongoDB 8** (`72.7 RPS`).
+   - With `random_page_cost=1.5`, `rust-poem + PG` `analytics_report` jumped **+60%** (`27.3 → 43.6 RPS`) and `go-stdlib + PG TLS` `fts_search` overhead dropped from `-34%` to **`-9.3%`** (`1,314.6 → 1,192.4 RPS`).
+3. **Where SQLite still hits a hard wall & where MySQL 8.4 still wins:**
+   - **SQLite `io_in_tx`:** Locked at **29–38 RPS** across every driver and mode (single global write lock held across a 25 ms external HTTP call), vs **532–557 RPS** durable / **752–773 RPS** async on PostgreSQL and **520–526 RPS** durable / **710–717 RPS** async on MySQL.
+   - **SQLite strict `FULL` without batching:** Drops to **212–230 RPS** on `crud_write` and `tx_orders` (single-writer fsync per commit). Enabling SAVEPOINT group commit (`batch-full`) recovers **7.3–9.4×** to **1,622.6 / 2,159.6 RPS** (`rust-poem-rusqlite`, `p99 = 16.2 / 18.8 ms`), beating strict durable Postgres (`1,267.5 / 1,020.7 RPS`).
+   - **MySQL 8.4 strengths:** Beats PostgreSQL 17 on pure PK `crud_read` (**4,487** vs **3,850 RPS**, +17% Rust; **4,477** vs **4,069 RPS**, +10% Go), async `tx_orders` (**1,417** vs **1,223 RPS**), and 2-Pod `k8s-gke-sim` `tx_orders` (**626** vs **471 RPS**, +33% Rust; **602** vs **473 RPS**, +27% Go). Loses 2–4× on FTS, analytics, window functions, and mixed workloads.
+4. **2-Pod Kubernetes / GKE Simulation (`500m + 500m`, TLS + `0.6 ms` RTT):**
+   - Splitting API and DB across two `500m` Pods cuts `rust-poem + PG` `mixed_workload` from **633.4 → 372.1 (`k8s-pod`) → 310.0 (`k8s-gke-sim`) RPS**, and `tx_orders` from **1,020.7 → 649.3 → 470.9 RPS**. Two effects compound: the rigid `500m` DB quota caps DB-heavy queries while the API container idles at `0.06` cores, and TLS + `0.6 ms` RTT penalizes multi-round-trip transactions by another `-25%` to `-28%`.
+5. **MongoDB 8 RS ACID (`1000m` sidecar):** Reached **72.7 RPS** on the rebalanced v4 `mixed_workload` (`p99 = 1,622 ms`), still trailing every SQL engine (`165–960 RPS`), and recorded errors/timeouts on `crud_write` (387), `top_products` (16), and `csv_export` (358) under `$lookup` pressure.
 
 ---
 
-## 3. General Mixed Workload (`mixed_workload` — 30s, Concurrency 32, 70% Reads / 20% Writes / 10% Updates)
+## 3. SQLite Driver Showdown (`1000m` In-Process, `SQLITE_READ_CONNS=4`)
+
+Pure apples-to-apples comparison on identical schema, PRAGMAs, 64 MB WAL budget, and background checkpointer:
+
+| Stack | SQLite Driver | `crud_read` | `fts_search` | `join_report` | `analytics` | `top_products` | `csv_export` | `mixed` (`NORMAL` / `batch-full`) | `tx_orders` (`NORMAL` / `batch` / `batch-full`) | API Anon RAM |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **rust-poem-rusqlite** | `rusqlite 0.44` (C, `-O3`) | **15,389.8** | **1,367.8** | **1,336.8** | 62.9 | 15.4 | **11.2** | **937.4 / 960.3** | 1,373.5 / **3,099.0** / **2,159.6** | 4.1 MB |
+| **go-stdlib-cgo** | `mattn/go-sqlite3` (C, `-O3`) | 10,955.8 | 1,345.0 | 986.1 | **64.1** | 16.1 | 4.0 | 856.9 / 917.1 | 992.9 / 2,632.7 / 1,827.1 | 8.5 MB |
+| **node-express** | `better-sqlite3` (C, `-O3`) | 4,573.2 | 1,138.2 | 981.5 | 62.6 | **16.3** | 2.3 | 825.3 / — | 1,374.4 / — / — | 44.5 MB |
+| **node-nestjs** | `better-sqlite3` + TypeORM | 2,265.9 | 1,063.2 | 834.4 | 61.9 | 15.8 | 2.4 | 773.5 / — | — | 138.9 MB |
+| **rust-poem** | `sqlx-sqlite` (C, async channel) | 10,613.2 | 877.7 | 673.9 | 50.2 | 10.3 | 0.9 | 671.6 / 805.7 | 656.0 / 2,108.0 / 1,845.0 | **3.6 MB** |
+| **go-stdlib** | `modernc.org/sqlite` (pure Go + stmt cache) | 10,047.8 | 563.9 | 648.7 | 29.5 | 6.6 | 2.9 | 460.7 / 449.5 | **1,408.7** / 1,969.1 / 1,812.0 | 9.0 MB |
+| **go-gin** | `modernc.org/sqlite` (pure Go) | 7,067.6 | 546.4 | 614.3 | 29.6 | 6.4 | 2.8 | 495.2 / — | — | 9.6 MB |
+
+---
+
+## 4. General Mixed Workload (`mixed_workload` — 30s, Concurrency 32, 75% Reads [65% Simple + 10% Complex] / 15% Writes / 10% Updates)
 
 | Stack | DB / Mode | Topology | CPU Budget | Total RPS | Overall p50 / p99 (ms) | `read_small` p50 | `read_complex` p50 | `write` p50 | `update` p50 | API + DB Cores |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| **node-express** | SQLite `NORMAL` | sidecar | `1000m` | **287.2** | 99.5 / **322.7** | 97.4 ms | 104.5 ms | 97.7 ms | 89.1 ms | 0.95 + 0.00 |
-| **node-nestjs** | SQLite `NORMAL` | sidecar | `1000m` | 273.1 | 105.0 / **320.4** | 103.7 ms | 111.0 ms | 103.9 ms | 102.9 ms | 0.96 + 0.00 |
-| **go-gin** | PostgreSQL 17 durable | sidecar | `1000m` | 220.4 | 41.9 / 1,969.9 | 5.7 ms | 88.9 ms | 94.8 ms | 85.2 ms | 0.08 + 0.92 |
-| **node-express** | PostgreSQL 17 durable | sidecar | `1000m` | 218.2 | 48.5 / 1,810.3 | 8.0 ms | 96.1 ms | 100.1 ms | 91.1 ms | 0.13 + 0.88 |
-| **rust-poem** | PostgreSQL 17 durable | sidecar | `1000m` | 216.2 | **28.8** / 1,985.4 | **5.6 ms** | **77.0 ms** | 87.1 ms | 74.0 ms | 0.05 + 0.94 |
-| **go-stdlib** | PostgreSQL 17 TLS | sidecar | `1000m` | 209.6 | 46.5 / 2,066.4 | 7.1 ms | 95.9 ms | 96.3 ms | 78.1 ms | 0.08 + 0.92 |
-| **go-stdlib** | PostgreSQL 17 durable | sidecar | `1000m` | 207.9 | 42.1 / 2,088.3 | **5.3 ms** | 90.1 ms | 92.8 ms | 81.1 ms | 0.07 + 0.93 |
-| **rust-poem** | SQLite `FULL` / `NORMAL` | sidecar | `1000m` | 200.3 / 194.8 | 103.7 / 971.6 | 81.4 ms | 135.5 ms | 163.2 ms | 162.9 ms | 0.99 + 0.00 |
-| **node-express** | SQLite `NORMAL` (`500m`) | sidecar | `500m` | **165.7** | 188.4 / 504.2 | 180.6 ms | 198.9 ms | 182.1 ms | 194.6 ms | 0.48 + 0.00 |
-| **java-spring** | PostgreSQL 17 (warm) | sidecar | `1000m` | 143.5 | 73.1 / 2,672.0 | 12.9 ms | 112.5 ms | 140.7 ms | 126.5 ms | 0.35 + 0.65 |
-| **node-express** | PostgreSQL 17 durable | `k8s-pod` | `500m+500m` | 130.4 | 94.2 / 3,204.4 | 15.1 ms | 128.8 ms | 205.8 ms | 180.8 ms | 0.09 + 0.50 |
-| **node-express** | PostgreSQL 17 durable | `k8s-gke-sim` | `500m+500m` | 127.7 | 98.4 / 3,007.6 | 15.7 ms | 164.0 ms | 209.8 ms | 183.6 ms | 0.10 + 0.50 |
-| **go-stdlib** | PostgreSQL 17 durable | `k8s-pod` / `gke` | `500m+500m` | 124.6 / 104.9 | 100.0 / 3,160–3,813 | 9.8 / 12.0 ms | 151 / 198 ms | 240 / 207 ms | 202 / 190 ms | 0.05 + 0.50 |
-| **rust-poem** | PostgreSQL 17 durable | `k8s-pod` / `gke` | `500m+500m` | 112.8 / 114.5 | 84.7 / 3,893–4,013 | 7.3 / 8.5 ms | 115 / 119 ms | 196 / 198 ms | 183 / 123 ms | 0.03 + 0.50 |
-| **go-stdlib** | SQLite `NORMAL` (`1000m`) | sidecar | `1000m` | 109.6 | 105.7 / 1,951.2 | 190.3 ms | 367.0 ms | 4.5 ms | 6.3 ms | 1.00 + 0.00 |
-| **rust-poem** | SQLite `NORMAL` (`500m`) | sidecar | `500m` | 108.7 | 205.1 / 1,889.8 | 291.7 ms | 384.4 ms | 44.0 ms | 43.7 ms | 0.50 + 0.00 |
-| **go-stdlib** | MySQL 8.4 durable | sidecar | `1000m` | 86.7 | 69.8 / 6,568.5 | 6.2 ms | 167.0 ms | 90.2 ms | 113.4 ms | 0.03 + 0.95 |
-| **rust-poem** | MySQL 8.4 durable | sidecar | `1000m` | 83.4 | 67.5 / 7,750.8 | 10.9 ms | 174.3 ms | 83.0 ms | 123.9 ms | 0.02 + 0.93 |
-| **java-spring** | MySQL 8.4 (warm) | sidecar | `1000m` | 60.0 | 109.1 / 9,372.7 | 18.0 ms | 204.7 ms | 151.5 ms | 215.5 ms | 0.23 + 0.73 |
-| **rust-poem** | MySQL 8.4 durable | `k8s-pod` / `gke` | `500m+500m` | 43.0 / 45.0 | 128–159 / 12.5–13.3 s | 20.6 / 17.5 ms | 355 / 283 ms | 242 / 226 ms | 466 / 308 ms | 0.01 + 0.50 |
-| **node-express-mongo** | MongoDB 8 RS ACID | sidecar | `1000m` | 20.7 | 339.1 / 17,610.5 | 206.0 ms | 1,184.1 ms | 895.5 ms | 298.8 ms | 0.06 + 0.95 |
+| **rust-poem-rusqlite** | SQLite `batch-full` (strict fsync) | in-process | `1000m` | **960.3** | 24.9 / **169.5** | 24.2 ms | 33.4 ms | 24.0 ms | 23.9 ms | 0.98 + 0.00 |
+| **rust-poem-rusqlite** | SQLite `NORMAL` | in-process | `1000m` | 937.4 | 24.3 / 188.0 | 31.3 ms | 41.7 ms | 5.1 ms | 5.1 ms | 0.99 + 0.00 |
+| **go-stdlib-cgo** | SQLite `batch-full` (strict fsync) | in-process | `1000m` | 917.1 | 22.1 / 207.2 | 16.1 ms | 31.4 ms | 29.8 ms | 30.7 ms | 0.99 + 0.00 |
+| **go-stdlib-cgo** | SQLite `NORMAL` | in-process | `1000m` | 856.9 | 15.8 / 252.8 | 19.0 ms | 39.7 ms | 5.7 ms | 5.5 ms | 0.99 + 0.00 |
+| **node-express** | SQLite `NORMAL` | in-process | `1000m` | 825.3 | 19.6 / 180.7 | 19.4 ms | 26.7 ms | 19.0 ms | 19.3 ms | 0.89 + 0.00 |
+| **rust-poem** | SQLite `batch-full` (`sqlx`) | in-process | `1000m` | 805.7 | 27.3 / 215.1 | 21.8 ms | 35.6 ms | 37.9 ms | 37.6 ms | 0.99 + 0.00 |
+| **node-nestjs** | SQLite `NORMAL` | in-process | `1000m` | 773.5 | 22.6 / 213.6 | 22.4 ms | 25.1 ms | 22.6 ms | 22.4 ms | 0.91 + 0.00 |
+| **rust-poem-rusqlite** | SQLite `FULL` (unbatched) | in-process | `1000m` | 674.4 | **2.1** / 245.8 | **1.1 ms** | **4.1 ms** | 170.1 ms | 170.9 ms | 0.77 + 0.00 |
+| **rust-poem** | SQLite `NORMAL` (`sqlx`) | in-process | `1000m` | 671.6 | 35.8 / 251.7 | 44.3 ms | 60.1 ms | 6.0 ms | 5.2 ms | 0.99 + 0.00 |
+| **go-stdlib-cgo** | SQLite `FULL` (unbatched) | in-process | `1000m` | 654.1 | **1.9** / 567.0 | **0.9 ms** | 4.5 ms | 132.0 ms | 122.1 ms | 0.86 + 0.00 |
+| **rust-poem** | PostgreSQL 17 durable | sidecar | `1000m` | **633.4** | 14.3 / 694.4 | 5.1 ms | 28.6 ms | 78.8 ms | 66.8 ms | 0.10 + 0.90 |
+| **go-stdlib** | PostgreSQL 17 durable | sidecar | `1000m` | 627.7 | 16.8 / 609.1 | 6.1 ms | 42.0 ms | 83.2 ms | 67.6 ms | 0.16 + 0.84 |
+| **go-gin** | PostgreSQL 17 durable | sidecar | `1000m` | 593.1 | 16.7 / 732.7 | 5.5 ms | 45.3 ms | 83.5 ms | 69.9 ms | 0.16 + 0.84 |
+| **node-express** | PostgreSQL 17 durable | sidecar | `1000m` | 589.5 | 22.2 / 684.4 | 8.9 ms | 50.5 ms | 85.1 ms | 69.8 ms | 0.25 + 0.75 |
+| **go-stdlib** | PostgreSQL 17 TLS | sidecar | `1000m` | 567.5 | 19.6 / 740.9 | 6.7 ms | 52.0 ms | 88.0 ms | 65.7 ms | 0.15 + 0.84 |
+| **node-express** | SQLite `NORMAL` (`500m`) | in-process | `500m` | **504.4** | 55.7 / 273.9 | 52.6 ms | 62.3 ms | 55.1 ms | 47.6 ms | 0.49 + 0.00 |
+| **go-gin** | SQLite `NORMAL` (`modernc`) | in-process | `1000m` | 495.2 | 27.8 / 482.8 | 40.8 ms | 71.3 ms | 3.2 ms | 3.9 ms | 0.99 + 0.00 |
+| **node-nestjs** | PostgreSQL 17 durable | sidecar | `1000m` | 477.0 | 44.0 / 646.9 | 19.9 ms | 50.5 ms | 108.9 ms | 82.7 ms | 0.32 + 0.67 |
+| **rust-poem-rusqlite** | SQLite `NORMAL` (`500m`) | in-process | `500m` | 471.9 | 74.1 / 391.4 | 82.6 ms | 92.0 ms | 5.3 ms | 5.5 ms | 0.50 + 0.00 |
+| **go-stdlib** | SQLite `NORMAL` (`modernc`) | in-process | `1000m` | 460.7 | 31.7 / 630.5 | 42.5 ms | 58.0 ms | 3.7 ms | 3.6 ms | 0.99 + 0.00 |
+| **go-stdlib-cgo** | SQLite `NORMAL` (`500m`) | in-process | `500m` | 432.3 | 22.5 / 502.7 | 74.0 ms | 92.6 ms | 5.8 ms | 6.2 ms | 0.50 + 0.00 |
+| **node-express** | PostgreSQL 17 durable | `k8s-gke-sim` | `500m+500m` | 384.7 | 61.2 / 714.5 | 17.7 ms | 76.7 ms | 121.0 ms | 96.0 ms | 0.21 + 0.49 |
+| **rust-poem** | PostgreSQL 17 durable | `k8s-pod` / `gke` | `500m+500m` | 372.1 / 310.0 | 35.7 / 993–1,366 | 7.8 / 8.5 ms | 66.6 / 82.7 ms | 131 / 172 ms | 110 / 107 ms | 0.06 + 0.50 |
+| **java-spring** | PostgreSQL 17 (warm) | sidecar | `1000m` | 367.2 | 56.7 / 509.9 | 29.5 ms | 62.1 ms | 182.7 ms | 135.3 ms | 0.51 + 0.49 |
+| **go-stdlib** | PostgreSQL 17 durable | `k8s-pod` / `gke` | `500m+500m` | 360.3 / 326.8 | 39.8 / 936–1,264 | 8.0 / 8.9 ms | 82.1 / 86.8 ms | 142 / 123 ms | 113 / 105 ms | 0.10 + 0.50 |
+| **go-gin** | MySQL 8.4 durable | sidecar | `1000m` | **314.1** | 32.7 / 1,700.7 | 5.4 ms | 119.2 ms | 83.2 ms | 122.7 ms | 0.09 + 0.90 |
+| **go-stdlib** | MySQL 8.4 durable | sidecar | `1000m` | 303.1 | 34.0 / 1,856.7 | 5.2 ms | 119.0 ms | 81.2 ms | 114.3 ms | 0.08 + 0.92 |
+| **rust-poem** | MySQL 8.4 durable | sidecar | `1000m` | 288.1 | 23.7 / 2,050.4 | 4.9 ms | 104.6 ms | 76.5 ms | 134.8 ms | 0.06 + 0.93 |
+| **node-express** | MySQL 8.4 durable | sidecar | `1000m` | 281.1 | 36.0 / 1,908.5 | 7.9 ms | 124.1 ms | 94.5 ms | 133.2 ms | 0.16 + 0.84 |
+| **go-stdlib** | MySQL 8.4 durable | `k8s-pod` / `gke` | `500m+500m` | 166.4 / 169.1 | 81 / 2,809–2,978 | 7.1 / 8.3 ms | 197 / 201 ms | 198 / 193 ms | 302 / 295 ms | 0.05 + 0.50 |
+| **java-spring** | MySQL 8.4 (warm) | sidecar | `1000m` | 165.4 | 103.5 / 1,945.0 | 68.1 ms | 186.4 ms | 271.1 ms | 273.7 ms | 0.49 + 0.51 |
+| **rust-poem** | MySQL 8.4 durable | `k8s-pod` / `gke` | `500m+500m` | 165.3 / 147.1 | 63–86 / 3,010–3,030 | 9.6 / 9.0 ms | 175 / 208 ms | 193 / 193 ms | 334 / 305 ms | 0.03 + 0.50 |
+| **node-express-mongo** | MongoDB 8 RS ACID | sidecar | `1000m` | 72.7 | 110.7 / 1,622.0 | 94.8 ms | 428.8 ms | 399.3 ms | 131.6 ms | 0.10 + 0.90 |
 
 ---
 
-## 4. Head-to-Head Reads & Complex Analytical SQL (`1000m` Shared Sidecar)
+## 5. Head-to-Head Reads & Complex Analytical SQL (`1000m` Shared Sidecar / In-Process)
 
-| Stack | DB (`1000m`) | `crud_read` | `fts_search` | `join_report` | `analytics_report` | `top_products` | `csv_export` | API Anon / DB RAM |
+| Stack | DB (`1000m`) | `crud_read` | `fts_search` | `join_report` | `analytics_report` | `top_products` | `csv_export` | API Anon / DB RAM (`crud_read`) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| **rust-poem** | SQLite | **11,078.0** | 684.5 | 646.0 | 47.3 | 9.8 | 0.9 | 6.3 MB / 0 |
-| **go-stdlib** | SQLite | 7,504.8 | 455.2 | 597.2 | 28.9 | 6.2 | 2.9 | 10.8 MB / 0 |
-| **go-gin** | SQLite | 7,016.0 | 443.8 | 571.1 | 28.6 | 6.0 | 2.8 | 10.4 MB / 0 |
-| **node-express** | SQLite | 4,367.6 | 1,012.2 | **969.0** | **62.9** | 16.0 | 2.1 | 49.6 MB / 0 |
-| **node-nestjs** | SQLite | 2,188.9 | 964.6 | 776.3 | 57.0 | 15.9 | 2.4 | 145.4 MB / 0 |
-| **rust-poem** | PostgreSQL 17 | 3,808.9 | **1,430.1** | 258.2 | 27.3 | 17.0 | **5.0** | **3.4 MB** / 258 MB |
-| **go-stdlib** | PostgreSQL 17 | 3,881.8 | 1,310.1 | 241.5 | 25.2 | 16.5 | 3.4 | 8.1 MB / 209 MB |
-| **go-gin** | PostgreSQL 17 | 3,787.4 | 1,259.6 | 233.6 | 25.4 | 17.0 | 3.2 | 9.9 MB / 212 MB |
-| **node-express** | PostgreSQL 17 | 2,712.3 | 905.7 | 235.3 | 23.8 | **18.5** | 1.9 | 70.2 MB / 224 MB |
-| **node-nestjs** | PostgreSQL 17 | 1,313.6 | 862.3 | 193.4 | 36.7 | 18.3 | 1.9 | 164.7 MB / 223 MB |
-| **java-spring** | PostgreSQL 17 (warm) | 1,033.5 | 578.2 | 180.0 | 21.7 | 16.7 | 3.4 | 461.4 MB / 226 MB |
+| **rust-poem-rusqlite** | SQLite (C `rusqlite`) | **15,389.8** | **1,367.8** | **1,336.8** | 62.9 | 15.4 | **11.2** | 4.1 MB / 0 |
+| **go-stdlib-cgo** | SQLite (C `mattn`) | 10,955.8 | 1,345.0 | 986.1 | **64.1** | 16.1 | 4.0 | 8.5 MB / 0 |
+| **node-express** | SQLite (C `better-sqlite3`) | 4,573.2 | 1,138.2 | 981.5 | 62.6 | 16.3 | 2.3 | 44.5 MB / 0 |
+| **node-nestjs** | SQLite (C + TypeORM) | 2,265.9 | 1,063.2 | 834.4 | 61.9 | 15.8 | 2.4 | 138.9 MB / 0 |
+| **rust-poem** | SQLite (`sqlx-sqlite`) | 10,613.2 | 877.7 | 673.9 | 50.2 | 10.3 | 0.9 | 3.6 MB / 0 |
+| **go-stdlib** | SQLite (`modernc` + cache) | 10,047.8 | 563.9 | 648.7 | 29.5 | 6.6 | 2.9 | 9.0 MB / 0 |
+| **go-gin** | SQLite (`modernc`) | 7,067.6 | 546.4 | 614.3 | 29.6 | 6.4 | 2.8 | 9.6 MB / 0 |
+| **rust-poem** | PostgreSQL 17 | 3,850.3 | 1,247.9 | 265.4 | 43.6 | 17.3 | 5.0 | **3.4 MB** / 253 MB |
+| **go-stdlib** | PostgreSQL 17 | 4,069.0 | 1,314.6 | 247.1 | 42.5 | 16.7 | 3.3 | 7.8 MB / 210 MB |
+| **go-gin** | PostgreSQL 17 | 3,967.6 | 1,223.8 | 242.7 | 43.2 | 16.7 | 3.3 | 8.8 MB / 202 MB |
+| **node-express** | PostgreSQL 17 | 2,771.5 | 1,018.7 | 238.1 | 42.6 | 17.2 | 2.0 | 74.5 MB / 222 MB |
+| **node-nestjs** | PostgreSQL 17 | 1,377.0 | 881.5 | 213.8 | 39.5 | **17.8** | 1.9 | 161.5 MB / 222 MB |
+| **java-spring** | PostgreSQL 17 (warm) | 1,063.6 | 589.7 | 196.5 | 42.6 | 15.8 | 3.4 | 449.1 MB / 231 MB |
 | **rust-poem** | MySQL 8.4 | **4,487.4** | 327.7 | 165.3 | 14.8 | 3.9 | 2.1 | **3.2 MB** / 331 MB |
 | **go-stdlib** | MySQL 8.4 | 4,477.0 | 316.3 | 160.4 | 15.1 | 4.3 | 1.9 | 7.8 MB / 331 MB |
 | **go-gin** | MySQL 8.4 | 4,330.1 | 314.0 | 160.8 | 14.8 | 4.0 | 1.8 | 8.1 MB / 338 MB |
 | **node-express** | MySQL 8.4 | 2,542.6 | 300.7 | 159.9 | 14.1 | 3.8 | 1.6 | 123.0 MB / 337 MB |
 | **node-nestjs** | MySQL 8.4 | 1,909.9 | 307.7 | 155.4 | 14.2 | 4.0 | 1.4 | 151.6 MB / 330 MB |
 | **java-spring** | MySQL 8.4 (warm) | 1,049.9 | 187.1 | 138.5 | 13.7 | 3.6 | 1.8 | 487.1 MB / 331 MB |
-| **node-express-mongo** | MongoDB 8 (RS ACID) | 779.8 | 108.1 | 35.8 | 1.3 | 0.0 (16 err) | 0.0 (err) | 126.5 MB / 239 MB |
+| **node-express-mongo** | MongoDB 8 (RS ACID) | 779.8 | 108.1 | 35.8 | 1.3 | 0.0 (16 err) | 0.0 (358 err) | 126.5 MB / 239 MB |
 
 ---
 
-## 5. Writes & Durability Parity (`1000m` Shared Sidecar)
+## 6. Writes & Durability Parity (`1000m` Shared Sidecar / In-Process)
 
-| Durability Tier | Stack | DB & Mode | `crud_write` RPS | `tx_orders` RPS | `io_in_tx` RPS | `image_upload` RPS |
-|---|---|---|---:|---:|---:|---:|
-| **Strict Durable** (per-commit fsync) | **rust-poem** | SQLite `FULL` (unbatched) | 221.1 | 226.0 | 32.3 | 135.4 |
-| **Strict Durable** (per-commit fsync) | **rust-poem** | **SQLite `batch-full` (SAVEPOINT group commit)** | **1,489.6** | **1,839.9** | 29.1 | — |
-| **Strict Durable** (per-commit fsync) | **go-stdlib** | **SQLite `batch-full` (SAVEPOINT group commit)** | 1,416.4 | 1,800.9 | 32.5 | — |
-| **Strict Durable** (per-commit fsync) | **rust-poem** | PostgreSQL 17 (`synchronous_commit=on`) | 1,240.3 | 1,001.2 | **566.4** | 249.9 |
-| **Strict Durable** (per-commit fsync) | **go-stdlib** | PostgreSQL 17 (`synchronous_commit=on`) | 1,351.6 | 932.1 | 534.4 | 223.2 |
-| **Strict Durable** (per-commit fsync) | **rust-poem** | MySQL 8.4 (`flush=1`, no binlog) | 895.9 | 1,018.0 | 519.6 | 196.2 |
-| **Strict Durable** (per-commit fsync) | **go-stdlib** | MySQL 8.4 (`flush=1`, no binlog) | 922.4 | 971.1 | 525.9 | 250.6 |
-| **Async / WAL-Buffered** | **rust-poem** | SQLite `NORMAL` (bg checkpoint) | 1,373.2 | 1,009.4 | 31.9 | 259.2 |
-| **Async / WAL-Buffered** | **go-stdlib** | SQLite `NORMAL` (bg checkpoint) | 1,302.8 | 1,399.6 | 34.5 | 295.7 |
-| **Async / WAL-Buffered** | **node-express** | SQLite `NORMAL` (bg checkpoint) | 1,234.6 | 1,489.1 | 36.3 | 300.9 |
-| **Async / WAL-Buffered** | **rust-poem** | **SQLite `batch` (`NORMAL` + SAVEPOINT)** | **2,661.2** | 2,148.2 | 36.3 | — |
-| **Async / WAL-Buffered** | **go-stdlib** | **SQLite `batch` (`NORMAL` + SAVEPOINT)** | 2,216.7 | **2,620.8** | 34.1 | — |
-| **Async / WAL-Buffered** | **rust-poem** | PostgreSQL 17 (`synchronous_commit=off`) | 1,999.8 | 1,157.7 | **789.1** | 298.1 |
-| **Async / WAL-Buffered** | **go-stdlib** | PostgreSQL 17 (`synchronous_commit=off`) | 2,267.4 | 1,058.8 | 754.5 | **335.1** |
-| **Async / WAL-Buffered** | **rust-poem** | MySQL 8.4 (`flush=2`, no binlog) | 1,228.0 | 1,417.3 | 709.5 | 268.1 |
-| **Async / WAL-Buffered** | **go-stdlib** | MySQL 8.4 (`flush=2`, no binlog) | 1,602.6 | 1,209.6 | 716.9 | 245.6 |
-
----
-
-## 6. Network & Topology Ladder: In-Process SQLite (`500m`/`1000m`) vs Sidecar (`1000m`) vs 2-Pod K8s (`k8s-pod` & `k8s-gke-sim`, `500m+500m`)
-
-| Stack | Config / Topology | `crud_read` | `fts_search` | `join_report` | `analytics` | `top_products` | `mixed` | `crud_write` | `tx_orders` | `io_in_tx` |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **rust-poem** | SQLite `1000m` (in-process) | **11,078.0** | 684.5 | **646.0** | **47.3** | 9.8 | 194.8 | **1,373.2** | 1,009.4 | 31.9 |
-| **rust-poem** | SQLite `500m` (half CPU!) | 7,086.1 | 339.2 | 338.6 | 23.7 | 4.3 | 108.7 | 1,067.0 | **1,211.3** | 32.2 |
-| **rust-poem** | PG `sidecar 1000m` (`127.0.0.1`) | 3,808.9 | **1,430.1** | 258.2 | 27.3 | **17.0** | **216.2** | 1,240.3 | 1,001.2 | **566.4** |
-| **rust-poem** | PG `k8s-pod 500m+500m` (Service) | 2,796.8 | 878.8 | 137.0 | 17.1 | 7.7 | 112.8 | 1,066.8 | 593.5 | 523.4 |
-| **rust-poem** | PG `k8s-gke-sim 500m+500m` (TLS+0.6ms) | 2,071.5 | 756.0 | 138.8 | 16.8 | 8.2 | 114.5 | 923.8 | 477.7 | 452.1 |
-| **rust-poem** | MySQL `sidecar 1000m` (`127.0.0.1`) | 4,487.4 | 327.7 | 165.3 | 14.8 | 3.9 | 83.4 | 895.9 | 1,018.0 | 519.6 |
-| **rust-poem** | MySQL `k8s-pod 500m+500m` (Service) | 3,611.6 | 173.0 | 86.7 | 7.2 | 0.6 | 43.0 | 643.4 | 797.3 | 504.4 |
-| **rust-poem** | MySQL `k8s-gke-sim 500m+500m` (TLS+0.6ms) | 2,686.4 | 162.5 | 85.2 | 6.8 | 1.1 | 45.0 | 520.9 | 626.4 | 432.6 |
-| **go-stdlib** | SQLite `1000m` (in-process) | **7,504.8** | 455.2 | **597.2** | **28.9** | 6.2 | 109.6 | 1,302.8 | **1,399.6** | 34.5 |
-| **go-stdlib** | SQLite `500m` (half CPU!) | 3,897.2 | 225.4 | 294.4 | 14.2 | 2.9 | 70.0 | 937.3 | 495.6 | 37.8 |
-| **go-stdlib** | PG `sidecar 1000m` (`127.0.0.1`) | 3,881.8 | **1,310.1** | 241.5 | 25.2 | **16.5** | 207.9 | **1,351.6** | 932.1 | **534.4** |
-| **go-stdlib** | PG `sidecar 1000m TLS` | 3,345.2 | 865.9 | 237.7 | 25.1 | 15.9 | **209.6** | 1,290.4 | 765.1 | — |
-| **go-stdlib** | PG `k8s-pod 500m+500m` (Service) | 3,650.0 | 1,013.3 | 132.6 | 13.4 | 8.0 | 124.6 | 1,248.6 | 608.3 | 529.0 |
-| **go-stdlib** | PG `k8s-gke-sim 500m+500m` (TLS+0.6ms) | 3,157.4 | 922.9 | 129.0 | 13.3 | 7.3 | 104.9 | 1,201.1 | 509.1 | 441.7 |
-| **go-stdlib** | MySQL `sidecar 1000m` (`127.0.0.1`) | 4,477.0 | 316.3 | 160.4 | 15.1 | 4.3 | 86.7 | 922.4 | 971.1 | 525.9 |
-| **go-stdlib** | MySQL `k8s-pod 500m+500m` (Service) | 4,009.9 | 170.9 | 85.6 | 6.3 | 0.5 | 38.6 | 819.0 | 733.4 | 514.2 |
-| **go-stdlib** | MySQL `k8s-gke-sim 500m+500m` (TLS+0.6ms) | 3,300.2 | 163.2 | 83.1 | 7.2 | 0.5 | 41.7 | 764.4 | 602.2 | 468.1 |
-| **node-express** | SQLite `1000m` (in-process) | **4,367.6** | 1,012.2 | **969.0** | **62.9** | 16.0 | **287.2** | **1,234.6** | **1,489.1** | 36.3 |
-| **node-express** | SQLite `500m` (half CPU!) | 2,718.5 | 524.4 | 493.2 | 30.3 | 7.2 | 165.7 | 906.0 | 1,153.6 | 35.8 |
-| **node-express** | PG `sidecar 1000m` (`127.0.0.1`) | 2,712.3 | 905.7 | 235.3 | 23.8 | **18.5** | 218.2 | 1,217.5 | 769.2 | **417.2** |
-| **node-express** | PG `k8s-pod 500m+500m` (Service) | 1,662.3 | **1,053.2** | 143.8 | 12.2 | 8.3 | 130.4 | 1,081.9 | 584.2 | 346.9 |
-| **node-express** | PG `k8s-gke-sim 500m+500m` (TLS+0.6ms) | 1,343.6 | 934.5 | 144.2 | 11.9 | 7.9 | 127.7 | 1,019.9 | 468.9 | 309.7 |
+| Durability Tier | Stack | DB & Mode | `crud_write` RPS | `tx_orders` RPS | `io_in_tx` RPS | `image_upload` RPS | `mixed` RPS |
+|---|---|---|---:|---:|---:|---:|---:|
+| **Strict Durable** (per-commit fsync) | **rust-poem-rusqlite** | SQLite `FULL` (unbatched) | 221.6 | 230.1 | 31.7 | 130.1 | 674.4 |
+| **Strict Durable** (per-commit fsync) | **go-stdlib-cgo** | SQLite `FULL` (unbatched) | 214.0 | 220.1 | 32.7 | 134.7 | 654.1 |
+| **Strict Durable** (per-commit fsync) | **rust-poem-rusqlite** | **SQLite `batch-full` (SAVEPOINT group commit)** | **1,622.6** | **2,159.6** | 29.2 | — | **960.3** |
+| **Strict Durable** (per-commit fsync) | **go-stdlib-cgo** | **SQLite `batch-full` (SAVEPOINT group commit)** | 1,509.8 | 1,827.1 | 32.9 | — | 917.1 |
+| **Strict Durable** (per-commit fsync) | **rust-poem** | SQLite `batch-full` (`sqlx`) | 1,461.3 | 1,845.0 | 31.7 | — | 805.7 |
+| **Strict Durable** (per-commit fsync) | **go-stdlib** | SQLite `batch-full` (`modernc`) | 1,431.5 | 1,812.0 | 32.9 | — | 449.5 |
+| **Strict Durable** (per-commit fsync) | **rust-poem** | PostgreSQL 17 (`synchronous_commit=on`) | 1,267.5 | 1,020.7 | **557.2** | 241.6 | 633.4 |
+| **Strict Durable** (per-commit fsync) | **go-stdlib** | PostgreSQL 17 (`synchronous_commit=on`) | 1,357.8 | 886.8 | 531.8 | **321.3** | 627.7 |
+| **Strict Durable** (per-commit fsync) | **rust-poem** | MySQL 8.4 (`flush=1`, no binlog) | 895.9 | 1,018.0 | 519.6 | 196.2 | 288.1 |
+| **Strict Durable** (per-commit fsync) | **go-stdlib** | MySQL 8.4 (`flush=1`, no binlog) | 922.4 | 971.1 | 525.9 | 250.6 | 303.1 |
+| **Async / WAL-Buffered** | **rust-poem-rusqlite** | SQLite `NORMAL` (bg checkpoint) | 1,239.8 | 1,373.5 | 36.5 | 248.5 | 937.4 |
+| **Async / WAL-Buffered** | **go-stdlib-cgo** | SQLite `NORMAL` (bg checkpoint) | 1,575.3 | 992.9 | 37.7 | 283.6 | 856.9 |
+| **Async / WAL-Buffered** | **node-express** | SQLite `NORMAL` (bg checkpoint) | 1,297.9 | 1,374.4 | 35.4 | 276.3 | 825.3 |
+| **Async / WAL-Buffered** | **go-stdlib** | SQLite `NORMAL` (`modernc`) | 1,485.8 | 1,408.7 | 33.6 | 248.3 | 460.7 |
+| **Async / WAL-Buffered** | **rust-poem-rusqlite** | **SQLite `batch` (`NORMAL` + SAVEPOINT)** | **3,160.6** | **3,099.0** | 36.5 | — | **955.0** |
+| **Async / WAL-Buffered** | **go-stdlib-cgo** | **SQLite `batch` (`NORMAL` + SAVEPOINT)** | 2,488.0 | 2,632.7 | 37.8 | — | 878.4 |
+| **Async / WAL-Buffered** | **rust-poem** | SQLite `batch` (`sqlx`) | 2,386.0 | 2,108.0 | 36.7 | — | 678.2 |
+| **Async / WAL-Buffered** | **go-stdlib** | SQLite `batch` (`modernc`) | 2,507.0 | 1,969.1 | 37.8 | — | 470.1 |
+| **Async / WAL-Buffered** | **rust-poem** | PostgreSQL 17 (`synchronous_commit=off`) | 2,138.1 | 1,222.8 | **773.4** | 249.7 | 618.4 |
+| **Async / WAL-Buffered** | **go-stdlib** | PostgreSQL 17 (`synchronous_commit=off`) | 2,306.8 | 1,077.8 | 751.7 | **466.5** | 616.0 |
+| **Async / WAL-Buffered** | **rust-poem** | MySQL 8.4 (`flush=2`, no binlog) | 1,228.0 | 1,417.3 | 709.5 | 268.1 | 322.9 |
+| **Async / WAL-Buffered** | **go-stdlib** | MySQL 8.4 (`flush=2`, no binlog) | 1,602.6 | 1,209.6 | 716.9 | 245.6 | 312.4 |
 
 ---
 
-## 7. Saturation & Bottleneck Audit
+## 7. Network & Topology Ladder: In-Process SQLite (`500m`/`1000m`) vs Sidecar (`1000m`) vs 2-Pod K8s (`k8s-pod` & `k8s-gke-sim`, `500m+500m`)
 
-- **Read & analytical scenarios (`crud_read`, `fts_search`, `join_report`, `analytics_report`, `top_products`, `csv_export`, `mixed_workload`):** Saturated CPU limits cleanly across stacks (`0.95–1.00` cores on `1000m` sidecars; `0.48–0.52` cores on `500m` DB Pods in 2-Pod mode and `500m` SQLite Pods).
-- **SQLite pure writes (`crud_write`, `tx_orders`, `io_in_tx`):** Intentionally bounded by SQLite's **single global write lock** (`0.36–0.63` cores in `NORMAL`/`batch`, `0.16–0.22` cores in unbatched `FULL` waiting on per-commit `fsync`, `0.03–0.09` cores in `io_in_tx` waiting on the 25 ms external HTTP call).
-- **Postgres & MySQL `DB_MAX_CONNS=50` (server `max_connections=150`):** Zero connection-pool starvation under concurrency 32 + `k8s-gke-sim` RTT; `db` container saturated its `500m` quota cleanly on every 2-Pod workload except `image_upload` (disk/API bound).
+| Stack | Config / Topology | `crud_read` | `fts_search` | `join_report` | `analytics` | `top_products` | `csv_export` | `mixed` | `crud_write` | `tx_orders` | `io_in_tx` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **rust-poem-rusqlite** | SQLite `1000m` (in-process C) | **15,389.8** | **1,367.8** | **1,336.8** | **62.9** | 15.4 | **11.2** | **937.4** | 1,239.8 | **1,373.5** | 36.5 |
+| **rust-poem-rusqlite** | SQLite `500m` (half CPU!) | 10,681.4 | 688.1 | 642.7 | 30.8 | 7.0 | 5.6 | 471.9 | 1,234.0 | 1,280.7 | 36.6 |
+| **rust-poem** | SQLite `1000m` (`sqlx`) | 10,613.2 | 877.7 | 673.9 | 50.2 | 10.3 | 0.9 | 671.6 | **1,418.1** | 656.0 | 36.2 |
+| **rust-poem** | PG `sidecar 1000m` (`127.0.0.1`) | 3,850.3 | 1,247.9 | 265.4 | 43.6 | **17.3** | 5.0 | 633.4 | 1,267.5 | 1,020.7 | **557.2** |
+| **rust-poem** | PG `k8s-pod 500m+500m` (Service) | 2,813.6 | 882.6 | 136.8 | 20.3 | 8.1 | 4.0 | 372.1 | 1,108.2 | 649.3 | 526.0 |
+| **rust-poem** | PG `k8s-gke-sim 500m+500m` (TLS+0.6ms) | 2,015.4 | 756.2 | 136.3 | 19.7 | 7.4 | 3.8 | 310.0 | 880.9 | 470.9 | 432.1 |
+| **rust-poem** | MySQL `sidecar 1000m` (`127.0.0.1`) | 4,487.4 | 327.7 | 165.3 | 14.8 | 3.9 | 2.1 | 288.1 | 895.9 | 1,018.0 | 519.6 |
+| **rust-poem** | MySQL `k8s-pod 500m+500m` (Service) | 3,611.6 | 173.0 | 86.7 | 7.3 | 0.6 | 1.3 | 165.3 | 643.4 | 797.3 | 504.4 |
+| **rust-poem** | MySQL `k8s-gke-sim 500m+500m` (TLS+0.6ms) | 2,686.4 | 162.5 | 85.2 | 6.8 | 1.1 | 1.1 | 147.1 | 520.9 | 626.4 | 432.6 |
+| **go-stdlib-cgo** | SQLite `1000m` (in-process C) | **10,955.8** | **1,345.0** | **986.1** | **64.1** | 16.1 | **4.0** | **856.9** | **1,575.3** | 992.9 | 37.7 |
+| **go-stdlib-cgo** | SQLite `500m` (half CPU!) | 7,245.4 | 684.2 | 496.6 | 32.2 | 7.8 | 1.9 | 432.3 | 948.0 | 703.1 | 37.8 |
+| **go-stdlib** | SQLite `1000m` (`modernc` + cache) | 10,047.8 | 563.9 | 648.7 | 29.5 | 6.6 | 2.9 | 460.7 | 1,485.8 | **1,408.7** | 33.6 |
+| **go-stdlib** | PG `sidecar 1000m` (`127.0.0.1`) | 4,069.0 | 1,314.6 | 247.1 | 42.5 | **16.7** | 3.3 | 627.7 | 1,357.8 | 886.8 | **531.8** |
+| **go-stdlib** | PG `sidecar 1000m TLS` | 3,447.5 | 1,192.4 | 237.7 | 41.0 | 16.3 | — | 567.5 | 1,327.2 | 773.5 | — |
+| **go-stdlib** | PG `k8s-pod 500m+500m` (Service) | 3,652.0 | 995.3 | 134.3 | 20.2 | 7.6 | 3.0 | 360.3 | 1,177.2 | 630.7 | 513.5 |
+| **go-stdlib** | PG `k8s-gke-sim 500m+500m` (TLS+0.6ms) | 3,106.0 | 899.4 | 129.8 | 18.4 | 7.2 | 2.7 | 326.8 | 1,036.7 | 473.2 | 445.4 |
+| **go-stdlib** | MySQL `sidecar 1000m` (`127.0.0.1`) | 4,477.0 | 316.3 | 160.4 | 15.1 | 4.3 | 1.9 | 303.1 | 922.4 | 971.1 | 525.9 |
+| **go-stdlib** | MySQL `k8s-pod 500m+500m` (Service) | 4,009.9 | 170.9 | 85.6 | 6.3 | 0.5 | 1.3 | 166.4 | 819.0 | 733.4 | 514.2 |
+| **go-stdlib** | MySQL `k8s-gke-sim 500m+500m` (TLS+0.6ms) | 3,300.3 | 163.2 | 83.1 | 7.3 | 0.5 | 1.1 | 169.1 | 764.4 | 602.2 | 468.1 |
+| **node-express** | SQLite `1000m` (in-process C) | **4,573.2** | **1,138.2** | **981.5** | **62.6** | 16.3 | **2.3** | **825.3** | **1,297.9** | **1,374.4** | 35.4 |
+| **node-express** | SQLite `500m` (half CPU!) | 2,718.5 | 524.4 | 493.3 | 30.3 | 7.3 | 1.1 | 504.4 | 906.0 | 1,153.6 | 35.8 |
+| **node-express** | PG `sidecar 1000m` (`127.0.0.1`) | 2,771.5 | 1,018.7 | 238.1 | 42.6 | **17.2** | 2.0 | 589.5 | 1,156.2 | 797.0 | **428.3** |
+| **node-express** | PG `k8s-pod 500m+500m` (Service) | 1,696.5 | 1,059.9 | 143.7 | 21.8 | 8.4 | 1.0 | 367.3 | 1,075.1 | 611.7 | 360.3 |
+| **node-express** | PG `k8s-gke-sim 500m+500m` (TLS+0.6ms) | 1,402.7 | 939.8 | 144.6 | 19.1 | 8.2 | 0.8 | 384.7 | 929.1 | 461.6 | 296.6 |
 
 ---
 
-*All 410 raw JSON telemetry files (`results/raw/`), CSV export (`results/summary.csv`), Markdown tables (`results/TABLES.md`), and web dataset (`docs/data.js`) are committed in this repository.*
+## 8. Saturation & Bottleneck Audit
+
+- **Host headroom:** Peak VM CPU across all 480 runs was **91.3%** (4-core ARM64 Ampere Altra node, all background workloads stopped during runs) — zero host saturation, zero SQL errors across all 469 SQL runs.
+- **Read, analytical, and mixed scenarios:** Cleanly saturated cgroup limits (`0.89–1.00` cores on `1000m` pods; `0.48–0.52` cores on `500m` SQLite and 2-Pod DB pods).
+- **SQLite pure writes (`crud_write`, `tx_orders`, `io_in_tx`):** Intentionally bounded by SQLite's **single global write lock** (`0.16–0.22` cores in unbatched `FULL` waiting on `fsync`, `0.03–0.09` cores in `io_in_tx` waiting on the 25 ms external HTTP call).
+- **PostgreSQL & MySQL connection pooling (`DB_MAX_CONNS=50`, server `max_connections=150`):** Zero connection-pool starvation under concurrency 32 + `k8s-gke-sim` RTT.
+
+---
+
+*All 480 raw JSON telemetry files (`results/raw/`), CSV export (`results/summary.csv`), Markdown tables (`results/TABLES.md`), and web dataset (`docs/data.js`) are committed in this repository.*

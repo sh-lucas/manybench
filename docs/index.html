@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ManyBench v3 — Arquiteturas, Bancos e Stacks em 1 vCPU</title>
-  <meta name="description" content="Benchmark v3 com 45 configurações e 410 execuções em ARM64 K3s comparando SQLite embarcado, Sidecar 1000m e 2 Pods em rede (K8s/GKE), além de Rust, Go, Node, Java, PostgreSQL 17, MySQL 8.4 e MongoDB 8." />
+  <title>ManyBench v4 — Arquiteturas, Bancos, Drivers SQLite C e Stacks em 1 vCPU</title>
+  <meta name="description" content="Benchmark v4 com 55 configurações e 480 execuções em ARM64 K3s comparando SQLite em C (rusqlite, Go CGO, better-sqlite3) vs Go puro/SQLx, Sidecar 1000m, 2 Pods K8s/GKE, PostgreSQL 17, MySQL 8.4 e MongoDB 8." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=3.3" />
+  <link rel="stylesheet" href="styles.css?v=4.0" />
 </head>
 <body>
   <header class="site-header">
     <div class="container header-top">
       <div class="brand">
         <h1>ManyBench</h1>
-        <span class="meta-line" id="header-meta">v3 · 45 configs · 410 runs · ARM64 K3s</span>
+        <span class="meta-line" id="header-meta">v4 · 55 configs · 480 runs · ARM64 K3s</span>
       </div>
       <div class="header-actions">
         <button id="btn-download-presentation" class="btn btn-primary" type="button">Salvar PDF</button>
@@ -28,7 +28,7 @@
         <div class="tabs" role="tablist">
           <button class="tab-btn active" role="tab" aria-selected="true" data-tab="apresentacao" id="tab-apresentacao">Apresentação</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-tab="explorador" id="tab-explorador">Explorador</button>
-          <button class="tab-btn" role="tab" aria-selected="false" data-tab="dados" id="tab-dados">Dados <span class="tab-count" id="tab-data-count">410</span></button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="dados" id="tab-dados">Dados <span class="tab-count" id="tab-data-count">480</span></button>
           <div class="tab-indicator" aria-hidden="true"></div>
         </div>
       </div>
@@ -62,8 +62,8 @@
         <div class="section-head">
           <span class="kicker">01</span>
           <div>
-            <h2>Carga mista (70% leitura · 20% escrita · 10% update)</h2>
-            <p class="section-sub">30s · concorrência 32 · base limpa de 65.050 linhas.</p>
+            <h2>Carga mista realista (75% leitura · 15% escrita · 10% update)</h2>
+            <p class="section-sub">30s · concorrência 32 · 90% OLTP simples + 10% busca/analítico · base limpa de 65.050 linhas.</p>
           </div>
         </div>
 
@@ -72,9 +72,9 @@
             <h3>Ranking geral — mixed_workload</h3>
             <div class="controls">
               <div class="seg" id="mixed-scope">
-                <button type="button" class="seg-btn active" data-val="1000m">1000m padrão (18)</button>
-                <button type="button" class="seg-btn" data-val="topologies">Topologias (31)</button>
-                <button type="button" class="seg-btn" data-val="all">Todas (45)</button>
+                <button type="button" class="seg-btn active" data-val="1000m">1000m padrão (20)</button>
+                <button type="button" class="seg-btn" data-val="topologies">Topologias (35)</button>
+                <button type="button" class="seg-btn" data-val="all">Todas (55)</button>
               </div>
               <div class="seg" id="mixed-color">
                 <button type="button" class="seg-btn active" data-val="db">Cor: Banco</button>
@@ -102,8 +102,8 @@
             <h3>Escada de topologia</h3>
             <div class="controls">
               <div class="seg" id="arch-stack">
-                <button type="button" class="seg-btn active" data-val="rust-poem">Rust</button>
-                <button type="button" class="seg-btn" data-val="go-stdlib">Go stdlib</button>
+                <button type="button" class="seg-btn active" data-val="rust-poem">Rust (rusqlite / PG / MySQL)</button>
+                <button type="button" class="seg-btn" data-val="go-stdlib">Go (CGO / PG / MySQL)</button>
                 <button type="button" class="seg-btn" data-val="node-express">Node Express</button>
               </div>
               <div class="seg" id="arch-db">
@@ -163,9 +163,9 @@
             <h3>Ranking por linguagem</h3>
             <div class="controls">
               <div class="seg" id="lang-env">
-                <button type="button" class="seg-btn active" data-val="postgres|sidecar-1000m">PG Sidecar</button>
+                <button type="button" class="seg-btn active" data-val="sqlite|in-process-1000m">SQLite 1000m</button>
+                <button type="button" class="seg-btn" data-val="postgres|sidecar-1000m">PG Sidecar</button>
                 <button type="button" class="seg-btn" data-val="mysql|sidecar-1000m">MySQL Sidecar</button>
-                <button type="button" class="seg-btn" data-val="sqlite|in-process-1000m">SQLite 1000m</button>
                 <button type="button" class="seg-btn" data-val="postgres|k8s-gke-sim">PG 2-Pod GKE</button>
               </div>
             </div>
@@ -180,16 +180,18 @@
             <h3>Frente a frente (1 × 1 em todos os cenários)</h3>
             <div class="controls">
               <div class="seg" id="pair-select">
-                <button type="button" class="seg-btn active" data-val="go-stdlib|node-express">Go vs Node</button>
+                <button type="button" class="seg-btn active" data-val="rust-poem-rusqlite|rust-poem">rusqlite vs sqlx</button>
+                <button type="button" class="seg-btn" data-val="go-stdlib-cgo|go-stdlib">Go CGO vs modernc</button>
+                <button type="button" class="seg-btn" data-val="rust-poem-rusqlite|go-stdlib-cgo">Rust C vs Go C</button>
+                <button type="button" class="seg-btn" data-val="go-stdlib|node-express">Go vs Node</button>
                 <button type="button" class="seg-btn" data-val="rust-poem|go-stdlib">Rust vs Go</button>
                 <button type="button" class="seg-btn" data-val="node-express|node-nestjs">Express vs NestJS</button>
-                <button type="button" class="seg-btn" data-val="go-stdlib|go-gin">Go stdlib vs Gin</button>
                 <button type="button" class="seg-btn" data-val="go-stdlib|java-spring">Go vs Java</button>
               </div>
               <select id="pair-db" class="mini-select" aria-label="Banco do comparativo 1x1">
-                <option value="postgres|sidecar-1000m" selected>PG Sidecar 1k</option>
+                <option value="sqlite|in-process-1000m" selected>SQLite 1000m</option>
+                <option value="postgres|sidecar-1000m">PG Sidecar 1k</option>
                 <option value="mysql|sidecar-1000m">MySQL Sidecar 1k</option>
-                <option value="sqlite|in-process-1000m">SQLite 1000m</option>
                 <option value="postgres|k8s-gke-sim">PG 2-Pod GKE</option>
               </select>
             </div>
@@ -230,9 +232,9 @@
             <h3>Todos os bancos na mesma linguagem (1000m)</h3>
             <div class="controls">
               <div class="seg" id="db-all-stack">
-                <button type="button" class="seg-btn active" data-val="node-express">Express (4 DBs)</button>
-                <button type="button" class="seg-btn" data-val="rust-poem">Rust (3 SQL)</button>
-                <button type="button" class="seg-btn" data-val="go-stdlib">Go (3 SQL)</button>
+                <button type="button" class="seg-btn active" data-val="rust-poem">Rust (4)</button>
+                <button type="button" class="seg-btn" data-val="go-stdlib">Go (4)</button>
+                <button type="button" class="seg-btn" data-val="node-express">Express (4 DBs)</button>
               </div>
             </div>
           </div>
@@ -256,8 +258,10 @@
             <h3>Estrito vs Async / Batch (1000m)</h3>
             <div class="controls">
               <div class="seg" id="dur-stack">
-                <button type="button" class="seg-btn active" data-val="rust-poem">Rust</button>
-                <button type="button" class="seg-btn" data-val="go-stdlib">Go stdlib</button>
+                <button type="button" class="seg-btn active" data-val="rust-poem-rusqlite">Rust (rusqlite)</button>
+                <button type="button" class="seg-btn" data-val="go-stdlib-cgo">Go (CGO)</button>
+                <button type="button" class="seg-btn" data-val="rust-poem">Rust (sqlx)</button>
+                <button type="button" class="seg-btn" data-val="go-stdlib">Go (modernc)</button>
               </div>
             </div>
           </div>
@@ -283,34 +287,34 @@
               <tr>
                 <th>Cenário</th>
                 <th>Escolha</th>
-                <th>Motivo principal (v3)</th>
+                <th>Motivo principal (v4)</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td>Single-node, foco em leitura/misto</td>
-                <td><strong>Node Express ou Rust + SQLite WAL</strong></td>
-                <td>#1 no mixed_workload (287 RPS, p99 323ms); 11k RPS read; Batch-FULL faz 1.840 RPS em TX durável.</td>
+                <td>Single-node, máximo throughput</td>
+                <td><strong>Rust (rusqlite) ou Go (CGO) + SQLite WAL</strong></td>
+                <td>#1 geral no mixed (960 / 917 RPS em Batch-FULL, p99 170–207ms), 15,4k read, 11,2 CSV; 4–8,5 MB RAM.</td>
               </tr>
               <tr>
                 <td>SaaS equilibrado / analítico / multi-réplica</td>
                 <td><strong>Rust ou Go + PostgreSQL 17</strong></td>
-                <td>3–8 MB RAM, 2–4× acima do MySQL em FTS/window/mixed, 566–789 RPS em I/O na TX.</td>
+                <td>3–8 MB RAM, 628–633 RPS no mixed (2× MySQL), 43 RPS analytics, 557–773 RPS em I/O na TX.</td>
               </tr>
               <tr>
                 <td>OLTP puro (leituras PK e TX curtas)</td>
                 <td><strong>MySQL 8.4 ou PostgreSQL 17</strong></td>
-                <td>MySQL venceu PG em crud_read (+18%) e 2-Pod GKE tx_orders (+18–31%), mas perde feio em analíticas.</td>
+                <td>MySQL venceu PG em crud_read (+16%) e 2-Pod GKE tx_orders (+27–33%), mas perde 2–4× em analíticas/mixed.</td>
               </tr>
               <tr>
                 <td>Time TypeScript / Node</td>
                 <td><strong>Express 5 (+ better-sqlite3 / pg)</strong></td>
-                <td>Empata com Go/Rust quando o gargalo é o banco; NestJS adiciona 2–3× RAM e -25–52% no CRUD simples.</td>
+                <td>825 RPS no SQLite mixed e 590 RPS no PG mixed; NestJS adiciona 2–3× RAM e reduz mixed PG em -19%.</td>
               </tr>
               <tr>
                 <td>Evitar nestes casos</td>
                 <td><strong>SQLite com HTTP na TX · MongoDB relacional</strong></td>
-                <td>SQLite trava em ~35 RPS no io_in_tx; MongoDB teve 20,7 RPS no mixed e falhou em $lookup pesado.</td>
+                <td>SQLite trava em ~36 RPS no io_in_tx mesmo em C; MongoDB ficou em 72,7 RPS no mixed e falhou em $lookup pesado.</td>
               </tr>
             </tbody>
           </table>
@@ -324,7 +328,7 @@
           <div class="method-body">
             <div class="two-col">
               <div>
-                <h3>Infraestrutura e paridade v3</h3>
+                <h3>Infraestrutura e paridade v4</h3>
                 <dl class="kv-list" id="env-specs"></dl>
               </div>
               <div>
@@ -349,7 +353,7 @@
               </table>
             </div>
 
-            <h3 class="mt-32">Cobertura testada (45 configurações)</h3>
+            <h3 class="mt-32">Cobertura testada (55 configurações)</h3>
             <div class="table-wrap">
               <table class="clean-table" id="coverage-table">
                 <thead>
@@ -520,7 +524,7 @@
 
       <div class="toolbar-sub">
         <div class="inline-group">
-          <span id="data-count-label" class="muted">410 de 410</span>
+          <span id="data-count-label" class="muted">480 de 480</span>
           <label class="ctrl-check"><input type="checkbox" id="data-only-errors" /><span>Só com erros</span></label>
         </div>
         <div class="inline-group">
@@ -556,13 +560,13 @@
   </main>
 
   <footer class="container print-footer" id="print-footer">
-    <span>ManyBench v3 · 45 configs · 410 execuções · ARM64 K3s</span>
+    <span>ManyBench v4 · 55 configs · 480 execuções · ARM64 K3s</span>
     <span>Relatório de resultados</span>
   </footer>
 
   <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
 
-  <script src="data.js?v=3.3"></script>
-  <script src="app.js?v=3.3"></script>
+  <script src="data.js?v=4.0"></script>
+  <script src="app.js?v=4.0"></script>
 </body>
 </html>

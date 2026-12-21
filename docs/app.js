@@ -117,7 +117,9 @@
   }
 
   const SHORT_STACK = {
-    "rust-poem": "Rust",
+    "rust-poem-rusqlite": "Rust (rusqlite)",
+    "go-stdlib-cgo": "Go (CGO)",
+    "rust-poem": "Rust (sqlx)",
     "go-stdlib": "Go",
     "go-gin": "Go Gin",
     "node-express": "Express",
@@ -636,10 +638,10 @@
     const minRamRun = [...RUNS.filter((r) => r.scenario === "crud_read" && r.api_mem_anon_mb > 0)].sort((a, b) => a.api_mem_anon_mb - b.api_mem_anon_mb)[0];
 
     const stats = [
-      ["#1 Carga mista (70/20/10)", `${fmtRps(topMixed.rps)} RPS`, `${STACK_MAP[topMixed.stack].short} + SQLite 1k · p99 ${fmtMs(topMixed.p99_ms)}`],
+      ["#1 Carga mista (75/15/10)", `${fmtRps(topMixed.rps)} RPS`, `${shortConfigName(topMixed)} · p99 ${fmtMs(topMixed.p99_ms)}`],
       ["Sidecar → 2-Pod GKE (PG)", fmtPct(gkeDrop), `${fmtRps(rustPgSidecarMixed.rps)} → ${fmtRps(rustPgGkeMixed.rps)} RPS no mixed (500m+500m + TLS)`],
       ["MySQL vs PG (OLTP / Misto)", `+${fmtNum(myLeadRead, 0)}% / ${fmtNum(pgLeadMixed, 1)}×`, `MySQL vence crud_read · PG vence mixed e analíticas`],
-      ["Menor RAM da API (anon)", `${fmtNum(minRamRun.api_mem_anon_mb, 1)} MB`, `Rust · Go ~8 MB · Express ~50–70 MB · Java ~461 MB`],
+      ["Menor RAM da API (anon)", `${fmtNum(minRamRun.api_mem_anon_mb, 1)} MB`, `Rust 3–4 MB · Go ~8 MB · Express ~45–75 MB · Java ~449 MB`],
     ];
     document.getElementById("stat-strip").innerHTML = stats
       .map(([l, v, s]) => `<div class="stat-cell"><div class="stat-label">${esc(l)}</div><div class="stat-val">${esc(v)}</div><div class="stat-sub">${esc(s)}</div></div>`)
@@ -742,14 +744,14 @@
     archStack: "rust-poem",
     archDb: "postgres",
     archScenario: "mixed_workload",
-    langEnv: "postgres|sidecar-1000m",
+    langEnv: "sqlite|in-process-1000m",
     langScenario: "mixed_workload",
-    pairKey: "go-stdlib|node-express",
-    pairEnv: "postgres|sidecar-1000m",
+    pairKey: "rust-poem-rusqlite|rust-poem",
+    pairEnv: "sqlite|in-process-1000m",
     dbH2h: "rust-poem|sidecar-1000m",
-    dbAllStack: "node-express",
+    dbAllStack: "rust-poem",
     dbAllScenario: "mixed_workload",
-    durStack: "rust-poem",
+    durStack: "rust-poem-rusqlite",
     durScenario: "tx_orders",
   };
 
@@ -856,8 +858,11 @@
     const sc = st.archScenario;
     const dbLabel = db === "postgres" ? "PG" : "MySQL";
 
-    const rSq500 = getRun(stack, "sqlite", "in-process-500m", sc, "durable");
-    const rSq1k = getRun(stack, "sqlite", "in-process-1000m", sc, "durable");
+    const sqliteStackFor = (s) => (s === "rust-poem" ? "rust-poem-rusqlite" : s === "go-stdlib" ? "go-stdlib-cgo" : s);
+    const sqStack = sqliteStackFor(stack);
+
+    const rSq500 = getRun(sqStack, "sqlite", "in-process-500m", sc, "durable");
+    const rSq1k = getRun(sqStack, "sqlite", "in-process-1000m", sc, "durable");
     const rSide = getRun(stack, db, "sidecar-1000m", sc, "durable");
     const rPod = getRun(stack, db, "k8s-pod", sc, "durable");
     const rGke = getRun(stack, db, "k8s-gke-sim", sc, "durable");
@@ -869,10 +874,11 @@
       return { text: fmtPct(d), cls: d > 4 ? "pos" : d < -4 ? "neg" : "" };
     };
 
+    const sqTag = sqStack === "rust-poem-rusqlite" ? "SQLite C (rusqlite)" : sqStack === "go-stdlib-cgo" ? "SQLite C (CGO)" : "SQLite";
     const items = [{ type: "divider", label: "EMBARCADO" }];
     [
-      [rSq500, "SQLite 500m", TOPO_MAP["in-process-500m"].color],
-      [rSq1k, "SQLite 1000m", TOPO_MAP["in-process-1000m"].color],
+      [rSq500, `${sqTag} 500m`, TOPO_MAP["in-process-500m"].color],
+      [rSq1k, `${sqTag} 1000m`, TOPO_MAP["in-process-1000m"].color],
     ].forEach(([r, label, color]) => {
       if (!r) return;
       const d = deltaOf(r);
@@ -939,8 +945,8 @@
     const tbody = document.querySelector("#arch-matrix-table tbody");
     tbody.innerHTML = order.map((scId, idx) => {
       const cells = [
-        getRun(stack, "sqlite", "in-process-500m", scId, "durable"),
-        getRun(stack, "sqlite", "in-process-1000m", scId, "durable"),
+        getRun(sqStack, "sqlite", "in-process-500m", scId, "durable"),
+        getRun(sqStack, "sqlite", "in-process-1000m", scId, "durable"),
         getRun(stack, db, "sidecar-1000m", scId, "durable"),
         getRun(stack, db, "k8s-pod", scId, "durable"),
         getRun(stack, db, "k8s-gke-sim", scId, "durable"),
@@ -985,8 +991,13 @@
     const frame = document.getElementById("chart-tls-delta");
     frame.innerHTML = svg;
     bindTooltips(frame.querySelector("svg"), tooltips);
+    const byId = Object.fromEntries(rows.map((r, i) => [scs[i], r]));
+    const dRead = byId.crud_read ? fmtPct(byId.crud_read.deltaPct) : "—";
+    const dTx = byId.tx_orders ? fmtPct(byId.tx_orders.deltaPct) : "—";
+    const dFts = byId.fts_search ? fmtPct(byId.fts_search.deltaPct) : "—";
+    const dMix = byId.mixed_workload ? fmtPct(byId.mixed_workload.deltaPct) : "—";
     document.getElementById("tls-caption").innerHTML =
-      "No mesmo Pod (sem salto de rede), <code>sslmode=require</code> custou <strong>−14%</strong> em <code>crud_read</code>, <strong>−18%</strong> em <code>tx_orders</code> e <strong>−34%</strong> em <code>fts_search</code> (payload maior cifrado), com impacto neutro em queries pesadas (<code>join</code>, <code>analytics</code>, <code>mixed</code>).";
+      `No mesmo Pod (sem salto de rede), <code>sslmode=require</code> custou <strong>${dRead}</strong> em <code>crud_read</code>, <strong>${dTx}</strong> em <code>tx_orders</code>, <strong>${dFts}</strong> em <code>fts_search</code> e <strong>${dMix}</strong> em <code>mixed_workload</code>, com impacto mínimo em queries puramente analíticas.`;
   }
 
   // ---------- Section 02: Languages & Frameworks ----------
@@ -1144,6 +1155,8 @@
     const sc = st.dbAllScenario;
 
     const runs = [
+      ...(stack === "rust-poem" ? [getRun("rust-poem-rusqlite", "sqlite", "in-process-1000m", sc, "durable")] : []),
+      ...(stack === "go-stdlib" ? [getRun("go-stdlib-cgo", "sqlite", "in-process-1000m", sc, "durable")] : []),
       getRun(stack, "sqlite", "in-process-1000m", sc, "durable"),
       getRun(stack, "postgres", "sidecar-1000m", sc, "durable"),
       getRun(stack, "mysql", "sidecar-1000m", sc, "durable"),
@@ -1154,8 +1167,14 @@
     const items = runs.map((r, i) => {
       const dbMeta = DB_MAP[r.db];
       const d = leader > 0 && i > 0 && r.rps > 0 ? ((r.rps - leader) / leader) * 100 : null;
+      let label = dbMeta.name;
+      if (r.db === "sqlite" && stack === "rust-poem") {
+        label = r.stack === "rust-poem-rusqlite" ? "SQLite (rusqlite C)" : "SQLite (sqlx)";
+      } else if (r.db === "sqlite" && stack === "go-stdlib") {
+        label = r.stack === "go-stdlib-cgo" ? "SQLite (CGO C)" : "SQLite (modernc)";
+      }
       return {
-        label: dbMeta.name,
+        label,
         value: r.rps,
         valueDisplay: r.success_reqs === 0 ? `0 (${r.error_reqs} err)` : fmtRps(r.rps),
         isError: r.success_reqs === 0,
@@ -1185,24 +1204,25 @@
   // ---------- Section 04: Honest Durability ----------
   function renderDurability() {
     const stack = st.durStack;
+    const serverStack = stack === "rust-poem-rusqlite" ? "rust-poem" : stack === "go-stdlib-cgo" ? "go-stdlib" : stack;
     const sc = st.durScenario;
 
     const strictList = [
       [getRun(stack, "sqlite", "in-process-1000m", sc, "full"), "SQLite FULL"],
       [getRun(stack, "sqlite", "in-process-1000m", sc, "batch-full"), "SQLite Batch-FULL"],
-      [getRun(stack, "postgres", "sidecar-1000m", sc, "durable"), "PostgreSQL (on)"],
-      [getRun(stack, "mysql", "sidecar-1000m", sc, "durable"), "MySQL (flush=1)"],
+      [getRun(serverStack, "postgres", "sidecar-1000m", sc, "durable"), "PostgreSQL (on)"],
+      [getRun(serverStack, "mysql", "sidecar-1000m", sc, "durable"), "MySQL (flush=1)"],
     ].filter(([r]) => Boolean(r));
 
     const asyncList = [
       [getRun(stack, "sqlite", "in-process-1000m", sc, "durable"), "SQLite NORMAL"],
       [getRun(stack, "sqlite", "in-process-1000m", sc, "batch"), "SQLite Batch"],
-      [getRun(stack, "postgres", "sidecar-1000m", sc, "async"), "PostgreSQL (off)"],
-      [getRun(stack, "mysql", "sidecar-1000m", sc, "async"), "MySQL (flush=2)"],
+      [getRun(serverStack, "postgres", "sidecar-1000m", sc, "async"), "PostgreSQL (off)"],
+      [getRun(serverStack, "mysql", "sidecar-1000m", sc, "async"), "MySQL (flush=2)"],
     ].filter(([r]) => Boolean(r));
 
-    const pgStrict = getRun(stack, "postgres", "sidecar-1000m", sc, "durable")?.rps || 0;
-    const pgAsync = getRun(stack, "postgres", "sidecar-1000m", sc, "async")?.rps || 0;
+    const pgStrict = getRun(serverStack, "postgres", "sidecar-1000m", sc, "durable")?.rps || 0;
+    const pgAsync = getRun(serverStack, "postgres", "sidecar-1000m", sc, "async")?.rps || 0;
 
     const toRow = ([r, label], base) => {
       const isBase = base > 0 && Math.abs(r.rps - base) < 0.01 && r.db === "postgres";
@@ -1351,7 +1371,7 @@
       const rows = getFilteredRows();
       const cols = ["label", "stack", "db", "db_mode", "durability_tier", "arch", "net", "cpu_limit", "scenario", "concurrency", "duration_sec", "total_reqs", "success_reqs", "error_reqs", "rps", "mb_per_sec", "p50_ms", "p95_ms", "p99_ms", "api_cores", "db_cores", "api_mem_anon_mb", "db_mem_cur_mb", "total_cpu_us_per_req", "vm_cpu_pct"];
       const csv = [cols.join(","), ...rows.map((r) => cols.map((c) => (r[c] == null ? "" : String(r[c]))).join(","))].join("\n");
-      downloadBlob(csv, "manybench-v3.csv", "text/csv;charset=utf-8");
+      downloadBlob(csv, "manybench-v4.csv", "text/csv;charset=utf-8");
     });
     document.querySelectorAll("#all-data-table thead th[data-sort]").forEach((th) => {
       th.addEventListener("click", () => {
@@ -1584,7 +1604,7 @@
 
     // Scenario pills with quiet visual grouping
     const allPills = [
-      { id: "mixed_workload", label: "Mixed 70/20/10" },
+      { id: "mixed_workload", label: "Mixed 75/15/10" },
       { sep: true },
       { id: "crud_read", label: "CRUD Read" },
       { id: "crud_write", label: "CRUD Write" },
@@ -1618,7 +1638,11 @@
       const [a, b] = v.split("|");
       const [db, arch] = st.pairEnv.split("|");
       if (!getRun(a, db, arch, "crud_read") || !getRun(b, db, arch, "crud_read")) {
-        st.pairEnv = "postgres|sidecar-1000m";
+        if (getRun(a, "sqlite", "in-process-1000m", "crud_read") && getRun(b, "sqlite", "in-process-1000m", "crud_read")) {
+          st.pairEnv = "sqlite|in-process-1000m";
+        } else {
+          st.pairEnv = "postgres|sidecar-1000m";
+        }
         pairDbEl.value = st.pairEnv;
       }
       renderLangPair();
@@ -1640,7 +1664,7 @@
       { id: "tx_orders", label: "TX Orders" },
       { id: "crud_write", label: "CRUD Write" },
       { id: "io_in_tx", label: "I/O in TX" },
-      { id: "mixed_workload", label: "Mixed 70/20/10" },
+      { id: "mixed_workload", label: "Mixed 75/15/10" },
     ], st.durScenario, (id) => { st.durScenario = id; renderDurability(); });
     renderDurability();
 
@@ -1650,7 +1674,7 @@
     document.getElementById("tab-data-count").textContent = String(RUNS.length);
 
     document.getElementById("btn-download-data").addEventListener("click", () =>
-      downloadBlob(JSON.stringify(DATA, null, 2), "manybench-v3.json", "application/json;charset=utf-8")
+      downloadBlob(JSON.stringify(DATA, null, 2), "manybench-v4.json", "application/json;charset=utf-8")
     );
     document.getElementById("btn-download-presentation").addEventListener("click", triggerPrint);
   }
