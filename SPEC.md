@@ -1,6 +1,6 @@
 # ManyBench API & Benchmark Specification
 
-All 6 application stacks MUST implement this exact HTTP API contract, database schema, and behavioral semantics so benchmarks are strictly apples-to-apples.
+All application stacks MUST implement this exact HTTP API contract, database schema, and behavioral semantics so benchmarks are strictly apples-to-apples.
 
 ## 1. Environment Variables
 
@@ -18,7 +18,7 @@ Every application binary/container MUST accept:
 | `SQLITE_SYNC_MODE` | `NORMAL` | `NORMAL` (WAL buffered, async-equivalent) or `FULL` (strict per-commit fsync) |
 | `SQLITE_CACHE_KB` | `16000` | SQLite page cache size in KiB (`PRAGMA cache_size = -<KB>`), kept modest while relying on `mmap_size = 1 GB` |
 | `SQLITE_CHECKPOINT_INTERVAL_MS` | `5000` | Background `PRAGMA wal_checkpoint(PASSIVE)` cadence on a dedicated connection (`0` disables timer) |
-| `SQLITE_READ_CONNS` | `8` | Reader pool size for SQLite |
+| `SQLITE_READ_CONNS` | `4` | Reader pool size for SQLite (tuned for 1.0 vCPU to avoid cache thrashing while preserving read concurrency) |
 
 ## 2. Database Configuration (v3 Fairness & Checkpoint Parity Rules)
 
@@ -37,7 +37,8 @@ Every application binary/container MUST accept:
     - Write transactions MUST use `BEGIN IMMEDIATE`.
     - `products_au` FTS5 trigger MUST fire only `AFTER UPDATE OF name, description ON products WHEN old.name IS NOT new.name OR old.description IS NOT new.description`.
   - **PostgreSQL 17**:
-    - `shared_buffers=256MB`, `effective_cache_size=512MB`, `work_mem=8MB`, `random_page_cost=1.1`, `max_connections=150`, `max_wal_size=64MB`, `min_wal_size=32MB`, `checkpoint_timeout=30s`.
+    - `shared_buffers=256MB`, `effective_cache_size=512MB`, `work_mem=8MB`, `random_page_cost=1.5`, `max_parallel_workers_per_gather=0`, `jit=off`, `max_connections=150`, `max_wal_size=64MB`, `min_wal_size=32MB`, `checkpoint_timeout=30s`.
+    - `random_page_cost=1.5` avoids the generic-plan `Index Scan` regression on skewed columns (`o.status='confirmed'` = 70% of rows) that previously penalized prepared-statement drivers (`sqlx`, `pgx`, `pg`) by ~40% on `analytics_report` vs unnamed queries (TypeORM).
     - Durable mode: `synchronous_commit=on`; Async mode: `synchronous_commit=off`.
     - Stored generated `search_tsv TSVECTOR` column + GIN index so `ts_rank()` does not re-tokenize every matched row.
     - Connection pooling with `DB_MAX_CONNS` (default 50) and prepared statement caching.
@@ -243,9 +244,9 @@ Every stack+DB combination is tested across 10 focused scenarios + 1 general mix
 8. `tx_orders` — `POST /api/orders` concurrent transactional stock decrement + order insert (concurrency 24, 12s)
 9. `io_in_tx` — `POST /api/orders/with-io` with `delay_ms=25` (concurrency 24, 12s)
 10. `image_upload` — `POST /api/uploads` with 256 KB PNG payload (concurrency 8, 12s)
-11. `mixed_workload` — General production mix (concurrency 32, 30s, warmup 5s, freshly seeded DB):
-    - **70% Reads**: 30% `GET /api/products/:id`, 15% `GET /api/products?limit=20&offset=N`, 10% `GET /api/products/search`, 8% `GET /api/reports/orders`, 4% `GET /api/reports/analytics`, 3% `GET /api/reports/top-products`
-    - **20% Writes (inserts)**: 14% `POST /api/orders` (ACID TX), 6% `POST /api/products`
+11. `mixed_workload` — General production OLTP mix (concurrency 32, 30s, warmup 5s, freshly seeded DB; **90% simple OLTP + 10% search/analytical**):
+    - **75% Reads**: 45% `GET /api/products/:id`, 20% `GET /api/products?limit=20&offset=N`, 6% `GET /api/products/search`, 2.5% `GET /api/reports/orders`, 1.0% `GET /api/reports/analytics`, 0.5% `GET /api/reports/top-products`
+    - **15% Writes (inserts)**: 10% `POST /api/orders` (ACID TX), 5% `POST /api/products`
     - **10% Updates**: 10% `PUT /api/products/:id`
     - Reports overall metrics plus per-bucket sub-metrics (`read_small`, `read_complex`, `write`, `update`).
 

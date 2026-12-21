@@ -11,7 +11,7 @@ set -euo pipefail
 # Usage:
 #   ./k8s/api-deploy.sh <stack> <db_driver> [cpu_limit] [mem_limit] [db_mode] [topology]
 #
-#   stack:     go-stdlib | go-gin | rust-poem | node-express | node-nestjs | java-spring | node-express-mongo
+#   stack:     go-stdlib | go-stdlib-cgo | go-gin | rust-poem | rust-poem-rusqlite | node-express | node-nestjs | java-spring | node-express-mongo
 #   db_driver: sqlite | postgres | mysql | mongodb
 #   cpu_limit: e.g. 1000m (default) or 500m (for sidecar/sqlite; in 2-pod mode, API and DB each get 500m unless overridden)
 #   mem_limit: Pod memory limit (auto if empty)
@@ -30,7 +30,7 @@ KUBECTL="${KUBECTL:-k3s kubectl}"
 DB_MAX_CONNS="${DB_MAX_CONNS:-50}"
 SQLITE_CACHE_KB="${SQLITE_CACHE_KB:-16000}"
 SQLITE_CHECKPOINT_INTERVAL_MS="${SQLITE_CHECKPOINT_INTERVAL_MS:-5000}"
-SQLITE_READ_CONNS="${SQLITE_READ_CONNS:-8}"
+SQLITE_READ_CONNS="${SQLITE_READ_CONNS:-4}"
 NETEM_DELAY="${NETEM_DELAY:-0.6ms}"
 NETEM_JITTER="${NETEM_JITTER:-0.05ms}"
 
@@ -201,7 +201,11 @@ ${res_block}
             - "-c"
             - "work_mem=8MB"
             - "-c"
-            - "random_page_cost=1.1"
+            - "random_page_cost=1.5"
+            - "-c"
+            - "max_parallel_workers_per_gather=0"
+            - "-c"
+            - "jit=off"
             - "-c"
             - "max_connections=150"
             - "-c"

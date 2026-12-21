@@ -172,35 +172,35 @@ func main() {
 				req.Header.Set("Content-Type", "application/json")
 			}
 		case "mixed_workload":
-			// 70% reads (45% small + 25% complex), 20% writes (14% orders + 6% product insert), 10% updates
-			roll := rng.Intn(100)
+			// v4 realistic OLTP mix: 75% reads (65% simple + 10% search/complex), 15% writes (10% orders + 5% product insert), 10% updates
+			roll := rng.Intn(1000)
 			switch {
-			case roll < 30:
+			case roll < 450:
 				bucket = "read_small"
 				id := 1 + rng.Intn(10000)
 				req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/products/%d", *baseURL, id), nil)
-			case roll < 45:
+			case roll < 650:
 				bucket = "read_small"
 				off := rng.Intn(500) * 20
 				req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/products?limit=20&offset=%d", *baseURL, off), nil)
-			case roll < 55:
+			case roll < 710:
 				bucket = "read_complex"
 				q := searchTerms[rng.Intn(len(searchTerms))]
 				req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/products/search?q=%s&limit=20", *baseURL, urlQueryEscape(q)), nil)
-			case roll < 63:
+			case roll < 735:
 				bucket = "read_complex"
 				reg := regions[rng.Intn(len(regions))]
 				cat := cats[rng.Intn(len(cats))]
 				req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/reports/orders?region=%s&category_slug=%s&status=confirmed&limit=50&offset=0", *baseURL, reg, cat), nil)
-			case roll < 67:
+			case roll < 745:
 				bucket = "read_complex"
 				reg := regions[rng.Intn(len(regions))]
 				req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/reports/analytics?region=%s&status=confirmed", *baseURL, reg), nil)
-			case roll < 70:
+			case roll < 750:
 				bucket = "read_complex"
 				tier := tiers[rng.Intn(len(tiers))]
 				req, err = http.NewRequest("GET", fmt.Sprintf("%s/api/reports/top-products?tier=%s&limit=20", *baseURL, tier), nil)
-			case roll < 84:
+			case roll < 850:
 				bucket = "write"
 				uid := 1 + rng.Intn(5000)
 				pid := 1 + rng.Intn(10000)
@@ -209,7 +209,7 @@ func main() {
 				if err == nil {
 					req.Header.Set("Content-Type", "application/json")
 				}
-			case roll < 90:
+			case roll < 900:
 				bucket = "write"
 				seq := writeCounter.Add(1)
 				body := fmt.Sprintf(`{"category_id":%d,"sku":"MIX-%d-%d","name":"Mixed Widget %d","description":"Precision wireless mixed workload item","price_cents":4999,"stock":500,"status":"active"}`,

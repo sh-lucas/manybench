@@ -38,6 +38,10 @@ jobs:
             context: apps/go-stdlib
             dockerfile: apps/go-stdlib/Dockerfile
             path_check: apps/go-stdlib/Dockerfile
+          - name: go-stdlib-cgo
+            context: apps/go-stdlib-cgo
+            dockerfile: apps/go-stdlib-cgo/Dockerfile
+            path_check: apps/go-stdlib-cgo/Dockerfile
           - name: go-gin
             context: apps/go-gin
             dockerfile: apps/go-gin/Dockerfile
@@ -46,6 +50,10 @@ jobs:
             context: apps/rust-poem
             dockerfile: apps/rust-poem/Dockerfile
             path_check: apps/rust-poem/Dockerfile
+          - name: rust-poem-rusqlite
+            context: apps/rust-poem-rusqlite
+            dockerfile: apps/rust-poem-rusqlite/Dockerfile
+            path_check: apps/rust-poem-rusqlite/Dockerfile
           - name: node-express
             context: apps/node-express
             dockerfile: apps/node-express/Dockerfile

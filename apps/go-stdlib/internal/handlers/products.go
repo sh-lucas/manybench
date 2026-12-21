@@ -41,7 +41,11 @@ func scanProduct(sc rowScanner) (Product, error) {
 
 func (s *Server) getProduct(ctx context.Context, id int64) (Product, error) {
 	query := fmt.Sprintf("SELECT %s FROM products WHERE id = %s", productColumns, s.db.Placeholder(1))
-	return scanProduct(s.db.Reader.QueryRowContext(ctx, query, id))
+	row, err := s.db.QueryRowRead(ctx, query, id)
+	if err != nil {
+		return Product{}, err
+	}
+	return scanProduct(row)
 }
 
 func (s *Server) handleGetProduct(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +73,7 @@ func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 		"SELECT %s FROM products ORDER BY id ASC LIMIT %s OFFSET %s",
 		productColumns, s.db.Placeholder(1), s.db.Placeholder(2),
 	)
-	rows, err := s.db.Reader.QueryContext(r.Context(), query, limit, offset)
+	rows, err := s.db.QueryRead(r.Context(), query, limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list products")
 		return
@@ -138,7 +142,8 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		if err := s.db.Writer.QueryRowContext(r.Context(), query+" RETURNING id", args...).Scan(&id); err != nil {
+		row, err := s.db.QueryRowWrite(r.Context(), query+" RETURNING id", args...)
+		if err != nil || row.Scan(&id) != nil {
 			writeError(w, http.StatusInternalServerError, "failed to create product")
 			return
 		}
@@ -207,10 +212,14 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		}
 		p, err = s.getProduct(r.Context(), id)
 	} else {
-		p, err = scanProduct(s.db.Writer.QueryRowContext(
+		var row *sql.Row
+		row, err = s.db.QueryRowWrite(
 			r.Context(), query+" RETURNING "+productColumns,
 			in.Name, in.Description, in.PriceCents, in.Stock, in.Status, id,
-		))
+		)
+		if err == nil {
+			p, err = scanProduct(row)
+		}
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "product not found")
@@ -245,7 +254,7 @@ func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {
 		})
 	} else {
 		var res sql.Result
-		res, err = s.db.Writer.ExecContext(r.Context(), query, id)
+		res, err = s.db.ExecWrite(r.Context(), query, id)
 		if err == nil {
 			affected, err = res.RowsAffected()
 		}
@@ -285,7 +294,7 @@ func (s *Server) handleSearchProducts(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ftsQuery := buildFTSQuery(tokens)
-		rows, err = s.db.Reader.QueryContext(
+		rows, err = s.db.QueryRead(
 			r.Context(),
 			`SELECT p.id, p.category_id, p.sku, p.name, p.description, p.price_cents, p.stock, p.status, p.created_at
 			 FROM products_fts f JOIN products p ON p.id = f.rowid

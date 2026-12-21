@@ -50,7 +50,7 @@ func (s *Server) handleReportOrders(w http.ResponseWriter, r *http.Request) {
 		s.db.Placeholder(5),
 	)
 
-	rows, err := s.db.Reader.QueryContext(
+	rows, err := s.db.QueryRead(
 		r.Context(), query,
 		region, categorySlug, status, limit, offset,
 	)
@@ -138,7 +138,7 @@ func (s *Server) handleReportAnalytics(w http.ResponseWriter, r *http.Request) {
 		s.db.Placeholder(2),
 	)
 
-	rows, err := s.db.Reader.QueryContext(r.Context(), query, region, status)
+	rows, err := s.db.QueryRead(r.Context(), query, region, status)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to run analytics query")
 		return
@@ -228,7 +228,7 @@ func (s *Server) handleReportTopProducts(w http.ResponseWriter, r *http.Request)
 		s.db.Placeholder(2),
 	)
 
-	rows, err := s.db.Reader.QueryContext(r.Context(), query, tier, limit)
+	rows, err := s.db.QueryRead(r.Context(), query, tier, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to run top-products query")
 		return
@@ -290,7 +290,7 @@ func (s *Server) handleExportOrdersCSV(w http.ResponseWriter, r *http.Request) {
 		LIMIT %s`,
 		s.db.Placeholder(1),
 	)
-	rows, err := s.db.Reader.QueryContext(r.Context(), query, limit)
+	rows, err := s.db.QueryRead(r.Context(), query, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to export orders")
 		return

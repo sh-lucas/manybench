@@ -36,6 +36,44 @@ type Options struct {
 	BatchMaxWait         time.Duration
 }
 
+type stmtCache struct {
+	mu    sync.RWMutex
+	stmts map[string]*sql.Stmt
+}
+
+func (c *stmtCache) getOrPrepare(ctx context.Context, pool *sql.DB, query string) (*sql.Stmt, error) {
+	c.mu.RLock()
+	if st, ok := c.stmts[query]; ok {
+		c.mu.RUnlock()
+		return st, nil
+	}
+	c.mu.RUnlock()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stmts == nil {
+		c.stmts = make(map[string]*sql.Stmt, 16)
+	}
+	if st, ok := c.stmts[query]; ok {
+		return st, nil
+	}
+	st, err := pool.PrepareContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	c.stmts[query] = st
+	return st, nil
+}
+
+func (c *stmtCache) closeAll() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, st := range c.stmts {
+		_ = st.Close()
+	}
+	c.stmts = nil
+}
+
 // DB owns the connection pool(s) used by the application. SQLite uses a
 // single-connection writer pool, a separate read pool, and an optional
 // dedicated background checkpointer; Postgres and MySQL use a single shared pool.
@@ -45,10 +83,61 @@ type DB struct {
 	Reader  *sql.DB
 	Batcher *WriteBatcher
 
+	readStmts  stmtCache
+	writeStmts stmtCache
+
 	checkpointDB   *sql.DB
 	checkpointStop chan struct{}
 	checkpointWG   sync.WaitGroup
 	checkpointOnce sync.Once
+}
+
+// QueryRead executes a read query, using a cached prepared statement for SQLite.
+func (d *DB) QueryRead(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if d.Driver == "sqlite" {
+		st, err := d.readStmts.getOrPrepare(ctx, d.Reader, query)
+		if err != nil {
+			return nil, err
+		}
+		return st.QueryContext(ctx, args...)
+	}
+	return d.Reader.QueryContext(ctx, query, args...)
+}
+
+// QueryRowRead executes a single-row read query, using a cached prepared statement for SQLite.
+func (d *DB) QueryRowRead(ctx context.Context, query string, args ...any) (*sql.Row, error) {
+	if d.Driver == "sqlite" {
+		st, err := d.readStmts.getOrPrepare(ctx, d.Reader, query)
+		if err != nil {
+			return nil, err
+		}
+		return st.QueryRowContext(ctx, args...), nil
+	}
+	return d.Reader.QueryRowContext(ctx, query, args...), nil
+}
+
+// QueryRowWrite executes a single-row write query, using a cached prepared statement for SQLite.
+func (d *DB) QueryRowWrite(ctx context.Context, query string, args ...any) (*sql.Row, error) {
+	if d.Driver == "sqlite" {
+		st, err := d.writeStmts.getOrPrepare(ctx, d.Writer, query)
+		if err != nil {
+			return nil, err
+		}
+		return st.QueryRowContext(ctx, args...), nil
+	}
+	return d.Writer.QueryRowContext(ctx, query, args...), nil
+}
+
+// ExecWrite executes a write statement, using a cached prepared statement for SQLite.
+func (d *DB) ExecWrite(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if d.Driver == "sqlite" {
+		st, err := d.writeStmts.getOrPrepare(ctx, d.Writer, query)
+		if err != nil {
+			return nil, err
+		}
+		return st.ExecContext(ctx, args...)
+	}
+	return d.Writer.ExecContext(ctx, query, args...)
 }
 
 const (
@@ -478,6 +567,8 @@ func (d *DB) Close() error {
 			d.checkpointWG.Wait()
 		})
 	}
+	d.readStmts.closeAll()
+	d.writeStmts.closeAll()
 	if d.checkpointDB != nil {
 		if err := d.checkpointDB.Close(); err != nil && firstErr == nil {
 			firstErr = err
