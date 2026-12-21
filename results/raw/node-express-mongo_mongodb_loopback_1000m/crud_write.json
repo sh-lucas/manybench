@@ -1,0 +1,88 @@
+{
+  "meta": {
+    "stack": "node-express-mongo",
+    "db": "mongodb",
+    "db_mode": "durable",
+    "topology": "sidecar",
+    "net": "loopback",
+    "cpu_limit": "1000m",
+    "shared_pod": true,
+    "label": "node-express-mongo_mongodb_loopback_1000m"
+  },
+  "load": {
+    "scenario": "crud_write",
+    "target_url": "http://10.43.3.33:8080",
+    "concurrency": 16,
+    "warmup_sec": 0,
+    "duration_sec": 12.001,
+    "total_reqs": 1520,
+    "success_reqs": 1133,
+    "error_reqs": 387,
+    "status_counts": {
+      "200": 568,
+      "201": 565
+    },
+    "rps": 126.65,
+    "success_rps": 94.41,
+    "bytes_read": 257266,
+    "mb_per_sec": 0.02,
+    "latency_ms_mean": 74.486,
+    "latency_ms_p50": 51.068,
+    "latency_ms_p90": 86.437,
+    "latency_ms_p95": 95.223,
+    "latency_ms_p99": 1294.519,
+    "latency_ms_max": 2136.137,
+    "sample_error": "Post \"http://10.43.3.33:8080/api/products\": dial tcp 10.43.3.33:8080: connect: connection refused"
+  },
+  "telemetry": {
+    "window_sec": 12.408,
+    "cores_denom_sec": 12.408,
+    "vm_cpu_pct": 64.31,
+    "api": {
+      "usage_usec": 1518784,
+      "user_usec": 1248917,
+      "system_usec": 269867,
+      "avg_cores": 0.1224,
+      "cpu_usec_per_req": 1340.5,
+      "nr_periods": 91,
+      "nr_throttled": 0,
+      "throttled_pct": 0.0,
+      "throttled_usec": 0,
+      "mem_current_mb": 80.61,
+      "mem_peak_mb": 158.65,
+      "mem_anon_mb": 77.75,
+      "mem_file_mb": 0.0
+    },
+    "db": {
+      "usage_usec": 10695879,
+      "user_usec": 9530640,
+      "system_usec": 1165239,
+      "avg_cores": 0.862,
+      "cpu_usec_per_req": 9440.32,
+      "nr_periods": 122,
+      "nr_throttled": 47,
+      "throttled_pct": 38.52,
+      "throttled_usec": 386548,
+      "mem_current_mb": 591.23,
+      "mem_peak_mb": 699.77,
+      "mem_anon_mb": 559.27,
+      "mem_file_mb": 24.67
+    },
+    "pod": {
+      "usage_usec": 12216237,
+      "user_usec": 10788008,
+      "system_usec": 1428229,
+      "avg_cores": 0.9846,
+      "cpu_usec_per_req": 10782.2,
+      "nr_periods": 123,
+      "nr_throttled": 119,
+      "throttled_pct": 96.75,
+      "throttled_usec": 8684714,
+      "mem_current_mb": 672.08,
+      "mem_peak_mb": 829.04,
+      "mem_anon_mb": 637.05,
+      "mem_file_mb": 24.67
+    },
+    "total_cpu_usec_per_req": 10780.82
+  }
+}

@@ -26,6 +26,7 @@ def extract_runs():
         stack = m.get("stack", "")
         db_name = m.get("db", "")
         db_mode = m.get("db_mode", "durable")
+        topology = m.get("topology", "sidecar")
         net = m.get("net", "")
         cpu_limit = m.get("cpu_limit", "")
         shared_pod = bool(m.get("shared_pod", True))
@@ -62,6 +63,7 @@ def extract_runs():
                 "stack": stack,
                 "db": db_name,
                 "db_mode": db_mode,
+                "topology": topology,
                 "net": net,
                 "cpu_limit": cpu_limit,
                 "shared_pod": shared_pod,
@@ -104,6 +106,7 @@ def extract_runs():
                 "total_cpu_us_per_req": total_cpu_us,
                 "vm_cpu_pct": float(tl.get("vm_cpu_pct", 0) or 0),
                 "status_counts": ld.get("status_counts", {}),
+                "breakdown": ld.get("breakdown") or {},
                 "flags": flags,
             }
         )
