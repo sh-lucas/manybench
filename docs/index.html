@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ManyBench: Benchmark em 1.0 vCPU ARM64</title>
-  <meta name="description" content="Benchmark com 29 configurações e 200 execuções comparando Rust, Go, Node.js e Java em SQLite (WAL + mmap 1GB + batch TX), PostgreSQL 17, MySQL 8.4 (durável e async) e MongoDB 8 (Replica Set ACID) sob 1.0 vCPU compartilhado." />
+  <title>ManyBench v3 — Arquiteturas, Bancos e Stacks em 1 vCPU</title>
+  <meta name="description" content="Benchmark v3 com 45 configurações e 410 execuções em ARM64 K3s comparando SQLite embarcado, Sidecar 1000m e 2 Pods em rede (K8s/GKE), além de Rust, Go, Node, Java, PostgreSQL 17, MySQL 8.4 e MongoDB 8." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -15,11 +15,11 @@
     <div class="container header-top">
       <div class="brand">
         <h1>ManyBench</h1>
-        <span class="meta-line">29 configs · 200 execuções · ARM64 K3s · 1.0 vCPU compartilhado</span>
+        <span class="meta-line" id="header-meta">v3 · 45 configs · 410 runs · ARM64 K3s</span>
       </div>
       <div class="header-actions">
-        <button id="btn-download-presentation" class="btn btn-primary" type="button">Imprimir / Salvar PDF</button>
-        <button id="btn-download-data" class="btn" type="button">Baixar dados (.json)</button>
+        <button id="btn-download-presentation" class="btn btn-primary" type="button">Salvar PDF</button>
+        <button id="btn-download-data" class="btn" type="button">JSON</button>
       </div>
     </div>
 
@@ -28,7 +28,7 @@
         <div class="tabs" role="tablist">
           <button class="tab-btn active" role="tab" aria-selected="true" data-tab="apresentacao" id="tab-apresentacao">Apresentação</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-tab="explorador" id="tab-explorador">Explorador</button>
-          <button class="tab-btn" role="tab" aria-selected="false" data-tab="dados" id="tab-dados">Dados <span class="tab-count" id="tab-data-count">200</span></button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="dados" id="tab-dados">Dados <span class="tab-count" id="tab-data-count">410</span></button>
           <div class="tab-indicator" aria-hidden="true"></div>
         </div>
       </div>
@@ -40,272 +40,310 @@
     <section id="panel-apresentacao" class="tab-panel active" role="tabpanel" aria-labelledby="tab-apresentacao">
       <nav class="anchor-nav" aria-label="Seções da apresentação">
         <a href="#sec-resumo">Resumo</a>
-        <a href="#sec-ambiente">Ambiente</a>
-        <a href="#sec-graficos">Gráficos</a>
-        <a href="#sec-comparativos">DBs e Stacks</a>
-        <a href="#sec-ressalvas">Ressalvas</a>
+        <a href="#sec-arquiteturas">01 Arquiteturas</a>
+        <a href="#sec-linguagens">02 Linguagens</a>
+        <a href="#sec-bancos">03 Bancos</a>
+        <a href="#sec-durabilidade">04 Durabilidade</a>
+        <a href="#sec-metodologia">05 Guia &amp; Metodologia</a>
       </nav>
 
       <!-- RESUMO -->
-      <section id="sec-resumo" class="section">
+      <section id="sec-resumo" class="section section-compact">
         <div class="stat-strip" id="stat-strip"></div>
         <ul class="takeaways" id="headline-findings"></ul>
       </section>
 
-      <!-- AMBIENTE E TESTES -->
-      <section id="sec-ambiente" class="section">
-        <h2>Ambiente e cenários</h2>
-
-        <div class="two-col">
+      <!-- 01. ARQUITETURAS -->
+      <section id="sec-arquiteturas" class="section">
+        <div class="section-head">
+          <span class="kicker">01</span>
           <div>
-            <h3>Infraestrutura</h3>
-            <dl class="kv-list" id="env-specs"></dl>
-          </div>
-          <div>
-            <h3>Redes testadas</h3>
-            <dl class="kv-list" id="networks-list"></dl>
+            <h2>Arquiteturas: embarcado vs sidecar vs rede</h2>
+            <p class="section-sub">Como o desempenho muda ao sair do SQLite no mesmo processo para um banco sidecar (127.0.0.1) e para 2 Pods separados na rede K8s (500m + 500m).</p>
           </div>
         </div>
 
-        <h3 class="mt-32">Cenários (base fixa de 65.050 linhas)</h3>
-        <div class="table-wrap">
-          <table class="clean-table" id="scenarios-table">
-            <thead>
-              <tr>
-                <th>Cenário</th>
-                <th>Endpoint</th>
-                <th class="num">Conc.</th>
-                <th>Tempo</th>
-                <th>Foco</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
+        <div class="chart-block">
+          <div class="chart-head">
+            <h3>Escada de topologia</h3>
+            <div class="controls">
+              <div class="seg" id="arch-stack">
+                <button type="button" class="seg-btn active" data-val="rust-poem">Rust</button>
+                <button type="button" class="seg-btn" data-val="go-stdlib">Go stdlib</button>
+                <button type="button" class="seg-btn" data-val="node-express">Node Express</button>
+              </div>
+              <div class="seg" id="arch-db">
+                <button type="button" class="seg-btn active" data-val="postgres">PostgreSQL 17</button>
+                <button type="button" class="seg-btn" data-val="mysql">MySQL 8.4</button>
+              </div>
+            </div>
+          </div>
+          <div class="pills" id="arch-scenarios"></div>
+          <div class="chart-frame" id="chart-arch-ladder"></div>
+          <p class="chart-caption" id="arch-ladder-caption"></p>
         </div>
 
-        <h3 class="mt-32">Cobertura testada</h3>
-        <div class="table-wrap">
-          <table class="clean-table" id="coverage-table">
-            <thead>
-              <tr>
-                <th>Stack</th>
-                <th>SQLite</th>
-                <th>PostgreSQL 17</th>
-                <th>MySQL 8.4</th>
-                <th>MongoDB 8</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
+        <!-- Matriz de arquiteturas + Custo puro de TLS -->
+        <div class="chart-block">
+          <div class="chart-head">
+            <h3>Mapa completo por cenário (RPS)</h3>
+            <span class="muted" id="arch-matrix-note">Destaque indica o maior RPS em cada linha</span>
+          </div>
+          <div class="table-wrap">
+            <table class="clean-table matrix-table" id="arch-matrix-table">
+              <thead>
+                <tr>
+                  <th>Cenário</th>
+                  <th class="num">SQLite 500m</th>
+                  <th class="num">SQLite 1000m</th>
+                  <th class="num" id="mat-h-sidecar">PG Sidecar 1k</th>
+                  <th class="num" id="mat-h-pod">PG 2-Pod K8s</th>
+                  <th class="num" id="mat-h-gke">PG 2-Pod GKE</th>
+                  <th class="num">Sidecar → GKE</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="chart-block">
+          <div class="chart-head">
+            <h3>Custo isolado de TLS no mesmo Pod (Go + PG 1000m)</h3>
+            <span class="muted">Sem divisão 500m/500m e sem RTT artificial — só AES-GCM</span>
+          </div>
+          <div class="chart-frame" id="chart-tls-delta"></div>
+          <p class="chart-caption" id="tls-caption"></p>
         </div>
       </section>
 
-      <!-- RESULTADOS E GRÁFICOS -->
-      <section id="sec-graficos" class="section">
-        <h2>Resultados e gráficos</h2>
+      <!-- 02. LINGUAGENS / STACKS -->
+      <section id="sec-linguagens" class="section">
+        <div class="section-head">
+          <span class="kicker">02</span>
+          <div>
+            <h2>Linguagens e frameworks</h2>
+            <p class="section-sub">Comparação controlada mantendo o mesmo banco e topologia fixos.</p>
+          </div>
+        </div>
 
-        <!-- 1. Ranking geral -->
         <div class="chart-block">
           <div class="chart-head">
-            <h3>Ranking em loopback (1.0 vCPU compartilhado)</h3>
+            <h3>Ranking por linguagem</h3>
             <div class="controls">
-              <label class="ctrl-select">
-                <span>2º eixo</span>
-                <select id="c1-axis2">
-                  <option value="">Off</option>
-                  <option value="p50_ms">p50 (ms)</option>
-                  <option value="p99_ms">p99 (ms)</option>
-                  <option value="total_cpu_us_per_req" selected>CPU (µs/req)</option>
-                  <option value="api_mem_anon_mb">RAM API anon (MB)</option>
-                </select>
-              </label>
-              <label class="ctrl-check"><input type="checkbox" id="c1-include-async" checked /><span>Async / Batch</span></label>
-              <label class="ctrl-check"><input type="checkbox" id="c1-include-500m" /><span>SQLite 500m</span></label>
-              <label class="ctrl-check"><input type="checkbox" id="c1-include-cold" /><span>Java frio</span></label>
+              <div class="seg" id="lang-env">
+                <button type="button" class="seg-btn active" data-val="postgres|sidecar-1000m">PG Sidecar</button>
+                <button type="button" class="seg-btn" data-val="mysql|sidecar-1000m">MySQL Sidecar</button>
+                <button type="button" class="seg-btn" data-val="sqlite|in-process-1000m">SQLite 1000m</button>
+                <button type="button" class="seg-btn" data-val="postgres|k8s-gke-sim">PG 2-Pod GKE</button>
+              </div>
             </div>
           </div>
-          <div class="pills" id="c1-scenarios"></div>
-          <div class="chart-frame" id="chart-overview"></div>
-          <p class="chart-caption" id="c1-analysis"></p>
+          <div class="pills" id="lang-scenarios"></div>
+          <div class="chart-frame" id="chart-lang-rank"></div>
+          <p class="chart-caption" id="lang-rank-caption"></p>
         </div>
 
-        <!-- 2. SQLite vs Postgres -->
         <div class="chart-block">
           <div class="chart-head">
-            <h3>SQLite (500m, 1000m, Batch TX) vs PostgreSQL 17 (1000m durável e async)</h3>
+            <h3>Frente a frente (1 × 1 em todos os cenários)</h3>
             <div class="controls">
-              <label class="ctrl-select">
-                <span>2º eixo</span>
-                <select id="c2-axis2">
-                  <option value="">Off</option>
-                  <option value="total_cpu_us_per_req" selected>CPU (µs/req)</option>
-                  <option value="p50_ms">p50 (ms)</option>
-                </select>
-              </label>
-            </div>
-          </div>
-          <div class="pills" id="c2-scenarios"></div>
-          <div class="chart-frame" id="chart-sqlite-pg"></div>
-          <p class="chart-caption" id="c2-analysis"></p>
-        </div>
-
-        <!-- 3. 4 Bancos -->
-        <div class="chart-block">
-          <div class="chart-head">
-            <h3>Bancos frente a frente (1.0 vCPU compartilhado + durável vs async)</h3>
-            <div class="controls">
-              <div class="seg" id="c3-mode">
-                <button type="button" class="seg-btn active" data-mode="compiled">Rust &amp; Go</button>
-                <button type="button" class="seg-btn" data-mode="express4">Express (4 DBs)</button>
+              <div class="seg" id="pair-select">
+                <button type="button" class="seg-btn active" data-val="go-stdlib|node-express">Go vs Node</button>
+                <button type="button" class="seg-btn" data-val="rust-poem|go-stdlib">Rust vs Go</button>
+                <button type="button" class="seg-btn" data-val="node-express|node-nestjs">Express vs NestJS</button>
+                <button type="button" class="seg-btn" data-val="go-stdlib|go-gin">Go stdlib vs Gin</button>
+                <button type="button" class="seg-btn" data-val="go-stdlib|java-spring">Go vs Java</button>
               </div>
-              <label class="ctrl-select">
-                <span>2º eixo</span>
-                <select id="c3-axis2">
-                  <option value="">Off</option>
-                  <option value="db_mem_cur_mb">RAM DB (MB)</option>
-                  <option value="total_cpu_us_per_req">CPU (µs/req)</option>
-                  <option value="p50_ms">p50 (ms)</option>
-                </select>
-              </label>
+              <select id="pair-db" class="mini-select" aria-label="Banco do comparativo 1x1">
+                <option value="postgres|sidecar-1000m" selected>PG Sidecar 1k</option>
+                <option value="mysql|sidecar-1000m">MySQL Sidecar 1k</option>
+                <option value="sqlite|in-process-1000m">SQLite 1000m</option>
+                <option value="postgres|k8s-gke-sim">PG 2-Pod GKE</option>
+              </select>
             </div>
           </div>
-          <div class="pills" id="c3-scenarios"></div>
-          <div class="chart-frame" id="chart-dbs"></div>
-          <p class="chart-caption" id="c3-analysis"></p>
-        </div>
-
-        <!-- 4 & 5. Frameworks e Java -->
-        <div class="two-col chart-pair">
-          <div class="chart-block">
-            <div class="chart-head">
-              <h3>Custo de framework (1000m)</h3>
-              <div class="seg" id="c4-pair">
-                <button type="button" class="seg-btn active" data-pair="node-sqlite">Node SQLite</button>
-                <button type="button" class="seg-btn" data-pair="node-pg">Node PG</button>
-                <button type="button" class="seg-btn" data-pair="go-sqlite">Go SQLite</button>
-              </div>
-            </div>
-            <div class="chart-frame" id="chart-frameworks"></div>
-            <p class="chart-caption" id="c4-analysis"></p>
-          </div>
-
-          <div class="chart-block">
-            <div class="chart-head">
-              <h3>Java 25 (frio vs aquecido) &amp; Escala SQLite</h3>
-              <div class="seg" id="c5-db">
-                <button type="button" class="seg-btn active" data-db="postgres">Java PG</button>
-                <button type="button" class="seg-btn" data-db="sqlite-scale">SQLite 500m→1k</button>
-              </div>
-            </div>
-            <div class="chart-frame" id="chart-java-warm"></div>
-            <p class="chart-caption" id="c5-analysis"></p>
-          </div>
-        </div>
-
-        <!-- 6 & 7. Rede Real e TLS -->
-        <div class="two-col chart-pair">
-          <div class="chart-block">
-            <div class="chart-head">
-              <h3>Loopback vs WAN Cloudflare (GitHub Actions)</h3>
-              <div class="controls">
-                <select id="c6-scenario" class="mini-select">
-                  <option value="crud_read" selected>CRUD Read</option>
-                  <option value="join_report">Join 4x</option>
-                  <option value="csv_export">CSV 50k (BYPASS)</option>
-                  <option value="tx_orders">TX Orders</option>
-                  <option value="io_in_tx">I/O in TX</option>
-                  <option value="image_upload">Upload 256KB</option>
-                </select>
-                <label class="ctrl-check"><input type="checkbox" id="c6-axis2" checked /><span>API cores</span></label>
-              </div>
-            </div>
-            <div class="chart-frame" id="chart-network"></div>
-            <p class="chart-caption" id="c6-analysis"></p>
-          </div>
-
-          <div class="chart-block">
-            <div class="chart-head">
-              <h3>PostgreSQL 1000m: Plain vs TLS</h3>
-              <label class="ctrl-check"><input type="checkbox" id="c7-axis2" checked /><span>Delta CPU %</span></label>
-            </div>
-            <div class="chart-frame" id="chart-tls"></div>
-            <p class="chart-caption" id="c7-analysis"></p>
-          </div>
-        </div>
-
-        <!-- Resumo técnico -->
-        <h3 class="mt-32">Resumo técnico por cenário (Loopback 1000m)</h3>
-        <div class="table-wrap">
-          <table class="clean-table" id="summary-winners-table">
-            <thead>
-              <tr>
-                <th>Cenário</th>
-                <th>Maior RPS</th>
-                <th>Menor CPU/req</th>
-                <th>Melhor DB externo</th>
-                <th>Maior custo</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
+          <div class="chart-frame" id="chart-lang-pair"></div>
+          <p class="chart-caption" id="lang-pair-caption"></p>
         </div>
       </section>
 
-      <!-- PONTOS FORTES E FRACOS -->
-      <section id="sec-comparativos" class="section">
-        <h2>Pontos fortes e fracos</h2>
+      <!-- 03. BANCOS -->
+      <section id="sec-bancos" class="section">
+        <div class="section-head">
+          <span class="kicker">03</span>
+          <div>
+            <h2>Bancos de dados</h2>
+            <p class="section-sub">PostgreSQL 17 vs MySQL 8.4 (OLTP simples vs SQL analítico) e panorama dos 4 bancos na mesma linguagem.</p>
+          </div>
+        </div>
 
-        <h3>Bancos de dados</h3>
-        <div class="compare-list" id="db-list"></div>
+        <div class="chart-block">
+          <div class="chart-head">
+            <h3>PostgreSQL 17 vs MySQL 8.4 (vantagem relativa por cenário)</h3>
+            <div class="controls">
+              <div class="seg" id="db-h2h-stack">
+                <button type="button" class="seg-btn active" data-val="rust-poem|sidecar-1000m">Rust · Sidecar</button>
+                <button type="button" class="seg-btn" data-val="go-stdlib|sidecar-1000m">Go · Sidecar</button>
+                <button type="button" class="seg-btn" data-val="node-express|sidecar-1000m">Express · Sidecar</button>
+                <button type="button" class="seg-btn" data-val="java-spring|sidecar-1000m">Java · Sidecar</button>
+                <button type="button" class="seg-btn" data-val="rust-poem|k8s-gke-sim">Rust · 2-Pod GKE</button>
+              </div>
+            </div>
+          </div>
+          <div class="chart-frame" id="chart-pg-mysql"></div>
+          <p class="chart-caption" id="pg-mysql-caption"></p>
+        </div>
 
-        <h3 class="mt-32">Stacks e frameworks</h3>
-        <div class="compare-list" id="stack-list"></div>
+        <div class="chart-block">
+          <div class="chart-head">
+            <h3>Todos os bancos na mesma linguagem (1000m)</h3>
+            <div class="controls">
+              <div class="seg" id="db-all-stack">
+                <button type="button" class="seg-btn active" data-val="node-express">Express (4 DBs)</button>
+                <button type="button" class="seg-btn" data-val="rust-poem">Rust (3 SQL)</button>
+                <button type="button" class="seg-btn" data-val="go-stdlib">Go (3 SQL)</button>
+              </div>
+            </div>
+          </div>
+          <div class="pills" id="db-all-scenarios"></div>
+          <div class="chart-frame" id="chart-db-all"></div>
+          <p class="chart-caption" id="db-all-caption"></p>
+        </div>
+      </section>
 
-        <h3 class="mt-32">Quando usar cada um (&le; 1 vCPU)</h3>
+      <!-- 04. DURABILIDADE -->
+      <section id="sec-durabilidade" class="section">
+        <div class="section-head">
+          <span class="kicker">04</span>
+          <div>
+            <h2>Escritas e durabilidade (maçã com maçã)</h2>
+            <p class="section-sub">Durável estrito (fsync a cada commit) separado de modo Async / WAL-buffered.</p>
+          </div>
+        </div>
+
+        <div class="chart-block">
+          <div class="chart-head">
+            <h3>Estrito vs Async / Batch (1000m)</h3>
+            <div class="controls">
+              <div class="seg" id="dur-stack">
+                <button type="button" class="seg-btn active" data-val="rust-poem">Rust</button>
+                <button type="button" class="seg-btn" data-val="go-stdlib">Go stdlib</button>
+              </div>
+            </div>
+          </div>
+          <div class="pills" id="dur-scenarios"></div>
+          <div class="chart-frame" id="chart-durability"></div>
+          <p class="chart-caption" id="durability-caption"></p>
+        </div>
+      </section>
+
+      <!-- 05. GUIA, RESSALVAS & METODOLOGIA -->
+      <section id="sec-metodologia" class="section">
+        <div class="section-head">
+          <span class="kicker">05</span>
+          <div>
+            <h2>Guia rápido, ressalvas e metodologia</h2>
+            <p class="section-sub">Síntese prática para decisão e parâmetros exatos do ambiente de teste.</p>
+          </div>
+        </div>
+
+        <h3>Quando escolher cada combinação</h3>
         <div class="table-wrap">
           <table class="clean-table">
             <thead>
               <tr>
-                <th>Caso</th>
+                <th>Cenário</th>
                 <th>Escolha</th>
-                <th>Razão</th>
+                <th>Motivo principal (v3)</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td>Single-node, foco em leitura</td>
-                <td>Rust ou Go + SQLite WAL (+ mmap 1GB)</td>
-                <td>Até 2,5× mais RPS em leitura e 3,3× em join; 4,6–10 MB RAM anon; Batch TX chega a 1.728 RPS em TX.</td>
+                <td>Single-node, foco em leitura/misto</td>
+                <td><strong>Node Express ou Rust + SQLite WAL</strong></td>
+                <td>#1 no mixed_workload (287 RPS, p99 323ms); 11k RPS read; Batch-FULL faz 1.840 RPS em TX durável.</td>
               </tr>
               <tr>
-                <td>SaaS multi-réplica / escrita concorrente</td>
-                <td>Rust ou Go + PostgreSQL 17</td>
-                <td>3–8 MB RAM anon, 4,7 RPS CSV 50k, 16–22× acima do SQLite em io_in_tx; modo async bate 2.482 RPS em escrita.</td>
+                <td>SaaS equilibrado / analítico / multi-réplica</td>
+                <td><strong>Rust ou Go + PostgreSQL 17</strong></td>
+                <td>3–8 MB RAM, 2–4× acima do MySQL em FTS/window/mixed, 566–789 RPS em I/O na TX.</td>
               </tr>
               <tr>
-                <td>Time Node / TypeScript</td>
-                <td>Express 5 ou NestJS</td>
-                <td>Express lidera FTS/join no SQLite (893–904 RPS); NestJS custa 35–57% no CRUD simples mas empata no banco.</td>
+                <td>OLTP puro (leituras PK e TX curtas)</td>
+                <td><strong>MySQL 8.4 ou PostgreSQL 17</strong></td>
+                <td>MySQL venceu PG em crud_read (+18%) e 2-Pod GKE tx_orders (+18–31%), mas perde feio em analíticas.</td>
               </tr>
               <tr>
-                <td>Ecossistema Java / Spring</td>
-                <td>Java 25 + JdbcTemplate</td>
-                <td>Em 1000m warm, bate Go/Node no join PG (255 RPS) e CSV (3,1 RPS), mas usa 470+ MB RAM e sofre em cold start.</td>
+                <td>Time TypeScript / Node</td>
+                <td><strong>Express 5 (+ better-sqlite3 / pg)</strong></td>
+                <td>Empata com Go/Rust quando o gargalo é o banco; NestJS adiciona 2–3× RAM e -25–52% no CRUD simples.</td>
               </tr>
               <tr>
-                <td>Documentos independentes</td>
-                <td>MongoDB 8 (Replica Set ACID)</td>
-                <td>Com ACID real, ficou atrás do Postgres em tudo (252 vs 621 RPS em TX; 35 RPS em join; timeout no CSV).</td>
+                <td>Evitar nestes casos</td>
+                <td><strong>SQLite com HTTP na TX · MongoDB relacional</strong></td>
+                <td>SQLite trava em ~35 RPS no io_in_tx; MongoDB teve 20,7 RPS no mixed e falhou em $lookup pesado.</td>
               </tr>
             </tbody>
           </table>
         </div>
-      </section>
 
-      <!-- RESSALVAS -->
-      <section id="sec-ressalvas" class="section">
-        <h2>Ressalvas e pontos para retestar</h2>
+        <h3 class="mt-32">Ressalvas técnicas</h3>
         <div class="caveat-list" id="caveats-list"></div>
+
+        <details class="method-details mt-32" id="method-details">
+          <summary>Ambiente, cenários, cobertura e prós/contras completos</summary>
+          <div class="method-body">
+            <div class="two-col">
+              <div>
+                <h3>Infraestrutura e paridade v3</h3>
+                <dl class="kv-list" id="env-specs"></dl>
+              </div>
+              <div>
+                <h3>Topologias e redes testadas</h3>
+                <dl class="kv-list" id="networks-list"></dl>
+              </div>
+            </div>
+
+            <h3 class="mt-32">Cenários (base fixa de 65.050 linhas)</h3>
+            <div class="table-wrap">
+              <table class="clean-table" id="scenarios-table">
+                <thead>
+                  <tr>
+                    <th>Cenário</th>
+                    <th>Endpoint</th>
+                    <th class="num">Conc.</th>
+                    <th>Tempo</th>
+                    <th>Foco</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+
+            <h3 class="mt-32">Cobertura testada (45 configurações)</h3>
+            <div class="table-wrap">
+              <table class="clean-table" id="coverage-table">
+                <thead>
+                  <tr>
+                    <th>Stack</th>
+                    <th>SQLite</th>
+                    <th>PostgreSQL 17</th>
+                    <th>MySQL 8.4</th>
+                    <th>MongoDB 8</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+
+            <h3 class="mt-32">Resumo por banco</h3>
+            <div class="compare-list" id="db-list"></div>
+
+            <h3 class="mt-32">Resumo por stack</h3>
+            <div class="compare-list" id="stack-list"></div>
+          </div>
+        </details>
       </section>
     </section>
 
@@ -317,20 +355,22 @@
           <select id="exp-scenario"></select>
         </label>
         <label class="field">
-          <span>Rede</span>
-          <select id="exp-net">
-            <option value="loopback" selected>Loopback</option>
-            <option value="wan-cf">WAN + Cloudflare (GitHub CI)</option>
-            <option value="loopback-tls">Loopback TLS</option>
-            <option value="all">Todas</option>
+          <span>Topologia</span>
+          <select id="exp-arch">
+            <option value="all" selected>Todas</option>
+            <option value="in-process-1000m">SQLite 1000m</option>
+            <option value="in-process-500m">SQLite 500m</option>
+            <option value="sidecar-1000m">Sidecar 1000m</option>
+            <option value="k8s-pod">2-Pod K8s (500m+500m)</option>
+            <option value="k8s-gke-sim">2-Pod GKE-sim (TLS+0,6ms)</option>
           </select>
         </label>
         <label class="field">
-          <span>CPU</span>
-          <select id="exp-cpu">
-            <option value="1000m" selected>1000m (compartilhado)</option>
-            <option value="all">500m e 1000m</option>
-            <option value="500m">500m (SQLite)</option>
+          <span>Durabilidade</span>
+          <select id="exp-tier">
+            <option value="all" selected>Todas</option>
+            <option value="strict">Durável estrito (fsync)</option>
+            <option value="async">Async / WAL-buffered</option>
           </select>
         </label>
         <label class="field">
@@ -342,7 +382,6 @@
             <option value="p99_ms">p99 (ms)</option>
             <option value="total_cpu_us_per_req">CPU (µs/req)</option>
             <option value="api_mem_anon_mb">RAM API anon (MB)</option>
-            <option value="api_mem_cur_mb">RAM API total (MB)</option>
             <option value="db_mem_cur_mb">RAM DB (MB)</option>
             <option value="mb_per_sec">MB/s</option>
           </select>
@@ -351,14 +390,13 @@
           <span>Eixo 2 (Linha)</span>
           <select id="exp-metric2">
             <option value="">Off</option>
-            <option value="p50_ms" selected>p50 (ms)</option>
-            <option value="p99_ms">p99 (ms)</option>
+            <option value="p99_ms" selected>p99 (ms)</option>
+            <option value="p50_ms">p50 (ms)</option>
             <option value="total_cpu_us_per_req">CPU (µs/req)</option>
             <option value="api_cores">API cores</option>
             <option value="db_cores">DB cores</option>
             <option value="api_mem_anon_mb">RAM API anon (MB)</option>
             <option value="db_mem_cur_mb">RAM DB (MB)</option>
-            <option value="pod_throttled_pct">Throttling Pod (%)</option>
           </select>
         </label>
         <label class="field">
@@ -374,8 +412,8 @@
       <div class="toolbar-sub">
         <div id="exp-db-chips" class="inline-group"></div>
         <div class="inline-group">
-          <label class="ctrl-check"><input type="checkbox" id="exp-hide-cold" checked /><span>Ocultar Java frio</span></label>
-          <label class="ctrl-check"><input type="checkbox" id="exp-hide-async" /><span>Ocultar Async / Batch</span></label>
+          <label class="ctrl-check"><input type="checkbox" id="exp-hide-batch" /><span>Ocultar SQLite Batch</span></label>
+          <label class="ctrl-check"><input type="checkbox" id="exp-color-arch" /><span>Colorir por topologia</span></label>
         </div>
       </div>
 
@@ -397,8 +435,8 @@
                 <option value="total_cpu_us_per_req" selected>CPU (µs/req)</option>
                 <option value="api_mem_anon_mb">RAM API anon (MB)</option>
                 <option value="p50_ms">p50 (ms)</option>
-                <option value="api_cores">API cores</option>
-                <option value="vm_cpu_pct">VM CPU %</option>
+                <option value="p99_ms">p99 (ms)</option>
+                <option value="db_cores">DB cores</option>
               </select>
             </label>
             <label class="ctrl-select">
@@ -437,23 +475,23 @@
           <select id="data-stack"><option value="">Todas</option></select>
         </label>
         <label class="field">
-          <span>Rede</span>
-          <select id="data-net"><option value="">Todas</option></select>
+          <span>Topologia</span>
+          <select id="data-arch"><option value="">Todas</option></select>
         </label>
         <label class="field">
-          <span>CPU</span>
-          <select id="data-cpu">
+          <span>Durabilidade</span>
+          <select id="data-tier">
             <option value="">Todas</option>
-            <option value="500m">500m</option>
-            <option value="1000m">1000m</option>
+            <option value="strict">Estrito (fsync)</option>
+            <option value="async">Async / WAL</option>
           </select>
         </label>
       </div>
 
       <div class="toolbar-sub">
         <div class="inline-group">
-          <span id="data-count-label" class="muted">200 de 200</span>
-          <label class="ctrl-check"><input type="checkbox" id="data-only-flagged" /><span>Só com ressalvas</span></label>
+          <span id="data-count-label" class="muted">410 de 410</span>
+          <label class="ctrl-check"><input type="checkbox" id="data-only-errors" /><span>Só com erros</span></label>
         </div>
         <div class="inline-group">
           <button id="btn-export-csv" class="btn btn-sm" type="button">Exportar CSV</button>
@@ -468,17 +506,16 @@
               <th data-sort="label">Configuração</th>
               <th data-sort="scenario">Cenário</th>
               <th data-sort="db">Banco</th>
-              <th data-sort="net">Rede</th>
-              <th data-sort="cpu_limit">CPU</th>
+              <th data-sort="arch">Topologia</th>
+              <th data-sort="db_mode">Modo</th>
               <th data-sort="rps" class="num">RPS</th>
               <th data-sort="p50_ms" class="num">p50</th>
               <th data-sort="p99_ms" class="num">p99</th>
               <th data-sort="total_cpu_us_per_req" class="num">CPU/req</th>
               <th data-sort="api_cores" class="num">API</th>
               <th data-sort="db_cores" class="num">DB</th>
-              <th data-sort="api_mem_cur_mb" class="num">RAM API</th>
+              <th data-sort="api_mem_anon_mb" class="num">RAM API</th>
               <th data-sort="db_mem_cur_mb" class="num">RAM DB</th>
-              <th data-sort="vm_cpu_pct" class="num">VM</th>
               <th>Notas</th>
             </tr>
           </thead>
@@ -488,9 +525,9 @@
     </section>
   </main>
 
-  <footer class="container print-footer">
-    <span>ManyBench · 28 configs · 213 execuções · ARM64 K3s · 0.5 vCPU</span>
-    <span>Apresentação de resultados</span>
+  <footer class="container print-footer" id="print-footer">
+    <span>ManyBench v3 · 45 configs · 410 execuções · ARM64 K3s</span>
+    <span>Relatório de resultados</span>
   </footer>
 
   <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>

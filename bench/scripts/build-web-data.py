@@ -10,6 +10,22 @@ RAW_GLOB = os.path.join(ROOT, "results", "raw", "*", "*.json")
 OUT_JS = os.path.join(ROOT, "docs", "data.js")
 
 
+def derive_arch(db_name: str, topology: str, cpu_limit: str) -> str:
+    if db_name == "sqlite":
+        return "in-process-500m" if cpu_limit == "500m" else "in-process-1000m"
+    if topology == "k8s-pod":
+        return "k8s-pod"
+    if topology == "k8s-gke-sim":
+        return "k8s-gke-sim"
+    return "sidecar-1000m"
+
+
+def derive_durability_tier(db_name: str, db_mode: str) -> str:
+    if db_name == "sqlite":
+        return "strict" if db_mode in ("full", "batch-full") else "async"
+    return "async" if db_mode == "async" else "strict"
+
+
 def extract_runs():
     runs = []
     for path in sorted(glob.glob(RAW_GLOB)):
@@ -32,8 +48,9 @@ def extract_runs():
         shared_pod = bool(m.get("shared_pod", True))
         scenario = ld.get("scenario", os.path.splitext(os.path.basename(path))[0])
 
-        is_warm = label.endswith("_warm")
-        is_cold_jvm = stack == "java-spring" and not is_warm
+        arch = derive_arch(db_name, topology, cpu_limit)
+        durability_tier = derive_durability_tier(db_name, db_mode)
+        is_batch = db_mode in ("batch", "batch-full")
 
         dur = float(ld.get("duration_sec", 0) or 0)
         win = float(tl.get("window_sec", 0) or 0)
@@ -42,20 +59,25 @@ def extract_runs():
         error_reqs = int(ld.get("error_reqs", 0) or 0)
 
         flags = []
-        if total_reqs == 0:
-            flags.append("timeout_zero_reqs")
-        if is_cold_jvm:
-            flags.append("jvm_cold")
+        if success_reqs == 0:
+            flags.append("all_errors")
+        elif error_reqs > 0:
+            flags.append("partial_errors")
         if db_mode == "async":
             flags.append("async_commit")
         if db_mode == "batch":
-            flags.append("sqlite_batch_tx")
-        if db_mode == "tls" or net == "loopback-tls":
+            flags.append("sqlite_batch")
+        if db_mode == "full":
+            flags.append("sqlite_full")
+        if db_mode == "batch-full":
+            flags.append("sqlite_batch_full")
+        if db_mode == "tls" or net == "loopback-tls" or topology == "k8s-gke-sim":
             flags.append("tls_enabled")
 
-        api_cpu_us = api.get("cpu_usec_per_req") if total_reqs > 0 else None
-        db_cpu_us = (db.get("cpu_usec_per_req") if db else 0) if total_reqs > 0 else None
-        total_cpu_us = tl.get("total_cpu_usec_per_req") if total_reqs > 0 else None
+        has_ok = success_reqs > 0
+        api_cpu_us = api.get("cpu_usec_per_req") if has_ok else None
+        db_cpu_us = (db.get("cpu_usec_per_req") if db else 0) if has_ok else None
+        total_cpu_us = tl.get("total_cpu_usec_per_req") if has_ok else None
 
         runs.append(
             {
@@ -63,11 +85,13 @@ def extract_runs():
                 "stack": stack,
                 "db": db_name,
                 "db_mode": db_mode,
+                "durability_tier": durability_tier,
+                "is_batch": is_batch,
                 "topology": topology,
+                "arch": arch,
                 "net": net,
                 "cpu_limit": cpu_limit,
                 "shared_pod": shared_pod,
-                "warm": is_warm,
                 "scenario": scenario,
                 "concurrency": int(ld.get("concurrency", 0) or 0),
                 "duration_sec": round(dur, 3),
@@ -117,25 +141,31 @@ def main():
     runs = extract_runs()
     labels = sorted(set(r["label"] for r in runs))
     max_vm = max((r["vm_cpu_pct"] for r in runs), default=0.0)
+    sql_runs = [r for r in runs if r["db"] != "mongodb"]
+    sql_errors = sum(r["error_reqs"] for r in sql_runs)
 
     payload = {
         "meta": {
+            "version": "v3",
             "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "total_configs": len(labels),
             "total_runs": len(runs),
+            "sql_runs": len(sql_runs),
+            "sql_errors": sql_errors,
             "max_vm_cpu_pct": round(max_vm, 2),
             "host": {
                 "arch": "ARM64 (aarch64)",
                 "os": "NixOS + K3s v1.35.8 (cgroup v2, PodLevelResources)",
-                "cpu": "2 vCPU (máx. VM observado: " + f"{max_vm:.1f}%)",
-                "ram": "11 GiB RAM (~9,1 GiB livres com apps pausados)",
-                "disk": "Btrfs (disco real, sem tmpfs)",
+                "cpu": f"2 vCPU (pico da VM: {max_vm:.1f}%, sem saturação)",
+                "ram": "11 GiB RAM",
+                "disk": "Btrfs real (sem tmpfs)",
             },
             "limits": {
-                "pod_shared": "1.0 vCPU (1000m) compartilhado no mesmo Pod (API + DB sidecar) — paridade 1:1 com SQLite 1000m",
-                "sqlite_scale": "0.5 vCPU (500m) vs 1.0 vCPU (1000m) + variante Batch TX (SAVEPOINT)",
-                "db_modes": "Durável estrito (PG synchronous_commit=on, MySQL flush=1) vs Relaxado/Async (PG off, MySQL flush=2 + sync_binlog=0)",
-                "db_pool": "25 conexões (PG/MySQL/Mongo RS); SQLite WAL + mmap=1GB + pool leitor/escritor",
+                "pod_shared": "1.0 vCPU (1000m) compartilhado no mesmo Pod (API + DB sidecar) — paridade direta com SQLite 1000m",
+                "two_pod": "2 Pods separados: 500m API + 500m DB via Service K8s (k8s-pod) e com TLS + tc netem 0,6ms RTT (k8s-gke-sim)",
+                "wal_parity": "WAL/redo ~64 MB + checkpoint assíncrono em background nos 3 bancos SQL; MySQL sem binlog (paridade single-node)",
+                "durability": "Durável estrito (fsync/commit: SQLite FULL/Batch-FULL, PG on, MySQL flush=1) vs Async/WAL (SQLite NORMAL/Batch, PG off, MySQL flush=2)",
+                "pool": "Pool 50 conexões (server max=150); SQLite WAL + mmap=1GB + cache 16MB + checkpointer 5s",
             },
             "dataset": {
                 "total_rows": 65050,
@@ -150,288 +180,372 @@ def main():
         },
         "scenarios": [
             {
+                "id": "mixed_workload",
+                "name": "Carga mista realista",
+                "short": "Mixed 70/20/10",
+                "group": "mixed",
+                "endpoint": "70% reads · 20% writes · 10% updates",
+                "concurrency": 32,
+                "duration": "30s",
+                "focus": "Simulação geral de produção em banco limpo (warmup 5s)",
+            },
+            {
                 "id": "crud_read",
-                "name": "Leitura simples",
+                "name": "Leitura por PK",
                 "short": "CRUD Read",
+                "group": "oltp",
                 "endpoint": "GET /api/products/:id",
                 "concurrency": 32,
                 "duration": "12s",
-                "focus": "PK lookup e JSON (read-only)",
-            },
-            {
-                "id": "fts_search",
-                "name": "Busca textual",
-                "short": "FTS Search",
-                "endpoint": "GET /api/products/search?q=",
-                "concurrency": 24,
-                "duration": "12s",
-                "focus": "FTS5 / GIN / FULLTEXT / $text (banco limpo)",
-            },
-            {
-                "id": "join_report",
-                "name": "Relatório 4 tabelas",
-                "short": "Join 4x",
-                "endpoint": "GET /api/reports/orders",
-                "concurrency": 16,
-                "duration": "12s",
-                "focus": "JOIN 4 tabelas, filtro e sort (banco limpo)",
-            },
-            {
-                "id": "csv_export",
-                "name": "Exportação CSV 50k",
-                "short": "CSV 50k",
-                "endpoint": "GET /api/exports/orders.csv",
-                "concurrency": 4,
-                "duration": "20s",
-                "focus": "Streaming único ~6,2 MB (Cache-Control: no-store)",
+                "focus": "Lookup indexado + serialização JSON",
             },
             {
                 "id": "crud_write",
                 "name": "Escrita simples",
                 "short": "CRUD Write",
+                "group": "oltp",
                 "endpoint": "POST + PUT /api/products",
                 "concurrency": 16,
                 "duration": "12s",
-                "focus": "Insert/update (round-trips iguais) + índice FTS",
+                "focus": "Insert/update + índice FTS",
             },
             {
                 "id": "tx_orders",
-                "name": "Transação de pedido",
+                "name": "Transação ACID",
                 "short": "TX Orders",
+                "group": "oltp",
                 "endpoint": "POST /api/orders",
                 "concurrency": 24,
                 "duration": "12s",
-                "focus": "Lock de estoque + insert ACID multi-operação",
+                "focus": "Lock de estoque + pedido multi-operação",
+            },
+            {
+                "id": "fts_search",
+                "name": "Busca textual",
+                "short": "FTS Search",
+                "group": "analytical",
+                "endpoint": "GET /api/products/search?q=",
+                "concurrency": 24,
+                "duration": "12s",
+                "focus": "FTS5 / GIN search_tsv / FULLTEXT / $text",
+            },
+            {
+                "id": "join_report",
+                "name": "Join 4 tabelas",
+                "short": "Join 4x",
+                "group": "analytical",
+                "endpoint": "GET /api/reports/orders",
+                "concurrency": 16,
+                "duration": "12s",
+                "focus": "JOIN 4 tabelas, filtro e ordenação",
+            },
+            {
+                "id": "analytics_report",
+                "name": "Agregação multi-tabela",
+                "short": "Analytics",
+                "group": "analytical",
+                "endpoint": "GET /api/reports/analytics",
+                "concurrency": 16,
+                "duration": "12s",
+                "focus": "GROUP BY e agregações sobre 50k pedidos",
+            },
+            {
+                "id": "top_products",
+                "name": "Ranking CTE + Window",
+                "short": "Top Products",
+                "group": "analytical",
+                "endpoint": "GET /api/reports/top-products",
+                "concurrency": 16,
+                "duration": "12s",
+                "focus": "CTE + window functions por categoria",
+            },
+            {
+                "id": "csv_export",
+                "name": "Exportação CSV 50k",
+                "short": "CSV 50k",
+                "group": "analytical",
+                "endpoint": "GET /api/exports/orders.csv",
+                "concurrency": 4,
+                "duration": "20s",
+                "focus": "Streaming ~6,2 MB de 50k linhas",
             },
             {
                 "id": "io_in_tx",
                 "name": "HTTP na transação",
                 "short": "I/O in TX",
+                "group": "io",
                 "endpoint": "POST /api/orders/with-io",
                 "concurrency": 24,
                 "duration": "12s",
-                "focus": "HTTP 25 ms com transação ACID aberta",
+                "focus": "Chamada HTTP 25ms com transação aberta",
             },
             {
                 "id": "image_upload",
-                "name": "Upload binário",
+                "name": "Upload binário 256KB",
                 "short": "Upload 256KB",
+                "group": "io",
                 "endpoint": "POST /api/uploads",
                 "concurrency": 8,
                 "duration": "12s",
-                "focus": "PNG 256 KB, SHA-256 e disco (por último)",
+                "focus": "PNG 256KB + SHA-256 + disco",
             },
+        ],
+        "topologies": [
+            {
+                "id": "in-process-500m",
+                "name": "SQLite 500m",
+                "short": "SQLite 500m",
+                "cpu": "500m",
+                "net": "Embarcado (0 saltos)",
+                "color": "#7b9ec7",
+                "desc": "Banco no mesmo processo da API com apenas 0,5 vCPU.",
+            },
+            {
+                "id": "in-process-1000m",
+                "name": "SQLite 1000m",
+                "short": "SQLite 1000m",
+                "cpu": "1000m",
+                "net": "Embarcado (0 saltos)",
+                "color": "#4f83cc",
+                "desc": "Banco no mesmo processo da API com 1,0 vCPU.",
+            },
+            {
+                "id": "sidecar-1000m",
+                "name": "Sidecar 1000m",
+                "short": "Sidecar 1000m",
+                "cpu": "1000m shared",
+                "net": "127.0.0.1 (mesmo Pod)",
+                "color": "#3ca37c",
+                "desc": "API e DB em containers no mesmo Pod dividindo 1,0 vCPU dinamicamente.",
+            },
+            {
+                "id": "k8s-pod",
+                "name": "2-Pod K8s",
+                "short": "2-Pod K8s",
+                "cpu": "500m + 500m",
+                "net": "Service intra-cluster",
+                "color": "#c98b3c",
+                "desc": "API e DB em Pods separados (cota rígida 500m/500m) via rede K8s.",
+            },
+            {
+                "id": "k8s-gke-sim",
+                "name": "2-Pod GKE-sim",
+                "short": "2-Pod GKE-sim",
+                "cpu": "500m + 500m",
+                "net": "Service + TLS + 0,6ms RTT",
+                "color": "#c86455",
+                "desc": "2 Pods separados com TLS obrigatório e latência sintética de 0,6ms (cloud gerenciado).",
+            },
+        ],
+        "networks": [
+            {"id": "loopback", "name": "Loopback (mesmo Pod)", "rtt": "< 0,1 ms", "desc": "API ↔ DB via 127.0.0.1 ou embarcado no mesmo Pod (1000m ou 500m)."},
+            {"id": "loopback-tls", "name": "Loopback + TLS", "rtt": "< 0,2 ms", "desc": "Sidecar 1000m com sslmode=require para isolar o custo puro de criptografia."},
+            {"id": "k8s-pod", "name": "2-Pod K8s Service", "rtt": "~0,2 ms", "desc": "Containers em Pods isolados (500m + 500m) via rede de cluster K8s."},
+            {"id": "k8s-gke-sim", "name": "2-Pod GKE-sim (TLS + 0,6ms)", "rtt": "~0,8 ms", "desc": "2 Pods (500m + 500m) com TLS + tc netem 0,6ms simulando Cloud SQL/RDS na mesma zona."},
         ],
         "databases": [
             {
                 "id": "sqlite",
-                "name": "SQLite (WAL + mmap 1GB)",
-                "color": "#5b9cf6",
-                "config": "Embarcado, WAL, synchronous=NORMAL, cache 32 MB, mmap=1 GB (+ variante Batch TX SAVEPOINT)",
+                "name": "SQLite",
+                "color": "#4f83cc",
+                "config": "WAL + mmap 1GB + cache 16MB + checkpointer 5s (+ FULL / Batch SAVEPOINT)",
                 "pros": [
-                    "Líder absoluto em leitura (10.997 RPS Rust), FTS (910 RPS NestJS / 904 Express) e join 4x (893 RPS Express).",
-                    "Com Batch TX (SAVEPOINT por request), salta para 2.021 RPS em crud_write (+84%) e 1.728 RPS em tx_orders (2,15×).",
-                    "Menor pegada de memória: 4,6 a 10 MB anon RSS em Rust/Go sem processo extra.",
+                    "Líder em leitura (11.078 RPS Rust), join/analytics (969 / 63 RPS Node) e mixed_workload (287 RPS, p99 323ms).",
+                    "Batch-FULL (SAVEPOINT) faz 1.840 RPS em tx_orders com fsync estrito, batendo Postgres durável.",
+                    "Sem processo extra: 6–11 MB RAM anon em Rust/Go; até com 500m vence PG 2-Pod no mixed.",
                 ],
                 "cons": [
-                    "Escritor único global: I/O de 25 ms dentro da transação trava todas as linguagens em ~35–37 RPS.",
-                    "Sem Batch TX, escrita concorrente satura em ~800–1.170 RPS e perde para Postgres 1000m compartilhado.",
-                    "Single-node; performance de queries pesadas depende fortemente do driver (C nativo vs Go puro vs canal async).",
+                    "Escritor único trava io_in_tx em 29–38 RPS em qualquer modo.",
+                    "FULL sem batch cai para ~220 RPS (1 fsync por commit).",
+                    "Single-node; depende muito do driver (better-sqlite3 C vs modernc Go vs canal sqlx).",
                 ],
-                "best_for": "Apps single-node focados em leitura, joins rápidos e escritas curtas sem I/O dentro da transação.",
             },
             {
                 "id": "postgres",
                 "name": "PostgreSQL 17",
-                "color": "#34c78e",
-                "config": "postgres:17-alpine, Pod compartilhado 1000m (durável synchronous_commit=on, async=off e TLS)",
+                "color": "#3ca37c",
+                "config": "postgres:17-alpine, WAL 64MB, search_tsv STORED + GIN, pool 50",
                 "pros": [
-                    "Com 1000m compartilhado, venceu MySQL 8.4 em quase todos os cenários e dobrou join/FTS vs 500m isolado.",
-                    "Em modo async (synchronous_commit=off, análogo ao SQLite NORMAL), bateu 2.482 RPS em crud_write e 800 RPS em io_in_tx (22,5× SQLite).",
-                    "Líder em CSV 50k (4,7 RPS em Rust) e RAM bem abaixo do MySQL (~150–310 MB vs ~580–710 MB).",
+                    "Líder geral em FTS (1.430 RPS), top_products (18,5 RPS), CSV 50k (5,0 RPS) e io_in_tx (566 durável / 789 async).",
+                    "2–4× acima do MySQL em consultas analíticas e 2,6× no mixed_workload (216 vs 83 RPS).",
+                    "Consumo moderado de RAM (~210–260 MB).",
                 ],
                 "cons": [
-                    "Em leitura simples e join, ainda fica atrás do SQLite embarcado por pagar round-trips TCP/protocolo.",
-                    "TLS interno (sslmode=require) custou -18,4% em leitura e -15,5% em tx_orders em ARM64.",
+                    "Em OLTP simples (crud_read e tx_orders), ficou atrás do MySQL 8.4 na v3.",
+                    "Em 2-Pod 500m+500m, a cota rígida corta analíticas e mixed quase pela metade.",
                 ],
-                "best_for": "Padrão mais equilibrado para SaaS, múltiplas réplicas e escrita concorrente com I/O.",
             },
             {
                 "id": "mysql",
                 "name": "MySQL 8.4",
-                "color": "#e5a03b",
-                "config": "mysql:8.4, Pod compartilhado 1000m (durável flush=1+sync_binlog=1 e async flush=2+sync_binlog=0)",
+                "color": "#c98b3c",
+                "config": "mysql:8.4, sem binlog (paridade single-node), redo 64MB, perf_schema off",
                 "pros": [
-                    "Em modo async (flush=2 + sync_binlog=0), escrita simples saltou 5,74× (243 → 1.392 RPS) e io_in_tx chegou a 709 RPS.",
-                    "Em 1000m compartilhado, empatou perto do Postgres em FTS (319 vs 340 RPS) e foi muito bem no Express crud_read (2.770 RPS).",
+                    "Vence Postgres em OLTP simples: crud_read (4.487 vs 3.809 RPS), tx_orders async (1.417 vs 1.158) e 2-Pod GKE tx_orders (+18–31%).",
+                    "RAM caiu quase pela metade na v3 (~330 MB).",
                 ],
                 "cons": [
-                    "No padrão durável (duplo fsync: InnoDB redo + binlog), crud_write cai para 213–277 RPS.",
-                    "Maior consumo de memória entre todos os bancos (~580–710 MB) e join 4x ~1,6× abaixo do Postgres.",
+                    "Fica muito atrás do Postgres em SQL analítico: FTS (4,4× menor), top_products (4,4×), CSV (2,4×) e mixed_workload (2,6×).",
+                    "p99 no mixed_workload sobe para 6,5–7,8s (vs ~1,9s no Postgres).",
                 ],
-                "best_for": "Ambientes MySQL existentes; se puder ajustar durabilidade/binlog, o gargalo de escrita some.",
             },
             {
                 "id": "mongodb",
-                "name": "MongoDB 8 (RS ACID)",
-                "color": "#a78bfa",
-                "config": "mongo:8 --replSet rs0 (1 nó), Pod compartilhado 1000m, session.withTransaction()",
+                "name": "MongoDB 8",
+                "color": "#8c78bd",
+                "config": "mongo:8 Replica Set (rs0) com transações ACID reais",
                 "pros": [
-                    "Agora testado com transações ACID multi-documento reais (Replica Set de 1 nó) e lock real em io_in_tx (183 RPS, 5,3× SQLite).",
-                    "Zero erros em 7 dos 8 cenários.",
+                    "Suporta transações multi-documento reais sem lock global de escrita (io_in_tx supera SQLite).",
                 ],
                 "cons": [
-                    "Com ACID + oplog reais, ficou atrás do Postgres em tudo: 2,5× menor em tx_orders (252 vs 621 RPS) e 3,1× menor em crud_write (372 vs 1.149).",
-                    "Join 4 coleções ($lookup) ficou em 35,2 RPS (6,7× abaixo do PG) e CSV 50k deu timeout em 20s (4 erros).",
+                    "Último colocado em todos os cenários relacionais e mistos (20,7 RPS no mixed_workload).",
+                    "Erros/timeouts sob $lookup pesado (top_products, csv_export) e 387 erros em crud_write.",
                 ],
-                "best_for": "Documentos desnormalizados sem joins multi-coleção nem transações pesadas.",
             },
         ],
         "stacks": [
             {
                 "id": "rust-poem",
-                "name": "Rust + Poem",
-                "short": "Rust Poem",
-                "runtime": "Rust 2024, Tokio, SQLx 0.8",
-                "color": "#f07c3e",
+                "name": "Rust · Poem",
+                "short": "Rust",
+                "family": "rust",
+                "runtime": "Rust 2024, Tokio, SQLx",
+                "color": "#c8714a",
                 "pros": [
-                    "Líder em crud_read (10.997 RPS SQLite / 4.402 PG), csv_export PG (4,7 RPS), tx_orders (1.728 sqlite-batch / 1.326 pg-async) e io_in_tx (800 RPS).",
-                    "Menor RAM anônima da API: apenas 3,0 MB no Postgres e 4,6 MB no SQLite.",
+                    "Líder em leitura pura (11.078 SQLite / 4.487 MySQL), FTS PG (1.430), CSV PG (5,0) e io_in_tx (789).",
+                    "Menor RAM anônima: 3,2–6,3 MB.",
                 ],
                 "cons": [
-                    "sqlx-sqlite usa canal async por linha: csv_export no SQLite ficou em 0,8 RPS (vs 2,8 no Express).",
-                    "Perde para better-sqlite3 em FTS e join no SQLite.",
+                    "sqlx-sqlite usa canal async por linha: CSV SQLite fica em 0,9 RPS e mixed SQLite atrás do Node.",
                 ],
             },
             {
                 "id": "go-stdlib",
-                "name": "Go + net/http",
+                "name": "Go · net/http",
                 "short": "Go stdlib",
-                "runtime": "Go 1.27, modernc/sqlite, pgx",
-                "color": "#45b3e8",
+                "family": "go",
+                "runtime": "Go 1.27, pgx, modernc/sqlite",
+                "color": "#4b9ac2",
                 "pros": [
-                    "Excelente custo-benefício em tudo: 8–10 MB RAM anon, 7.514 RPS SQLite read, 4.287 PG read, #1 em image_upload (316 RPS) e crud_write PG durável (1.489 RPS).",
-                    "Batch TX elevou escrita SQLite para 1.695 RPS (+45%) e tx_orders para 1.321 RPS (+60%).",
+                    "Empata com Rust em PG/MySQL (3.882 / 4.477 read) e lidera em 2-Pod GKE read/write.",
+                    "8–11 MB RAM anon; Batch TX no SQLite chega a 2.621 RPS em tx_orders.",
                 ],
                 "cons": [
-                    "modernc.org/sqlite (Go puro) ainda é ~2,3× mais lento que better-sqlite3 em FTS no SQLite (392 vs 904 RPS).",
+                    "modernc.org/sqlite (Go puro) é mais lento que C nativo em joins/analytics/mixed no SQLite (110 vs 287 RPS Node).",
                 ],
             },
             {
                 "id": "go-gin",
-                "name": "Go + Gin",
+                "name": "Go · Gin",
                 "short": "Go Gin",
-                "runtime": "Go 1.27, Gin ReleaseMode",
-                "color": "#26c0d3",
+                "family": "go",
+                "runtime": "Go 1.27, Gin Release",
+                "color": "#5db3b8",
                 "pros": [
-                    "Empate técnico absoluto com net/http em banco limpo: fts_search 392,1 vs 392,3 RPS (0,05%), join 597 vs 618, CSV 2,6 vs 2,5.",
-                    "Mesma pegada de RAM (~9,4 MB anon).",
+                    "Empate técnico com Go stdlib em PG, MySQL e SQLite (diferença <5% na maioria dos cenários; 220 RPS no PG mixed).",
                 ],
                 "cons": [
-                    "Testado apenas em SQLite 1000m (controle de roteador); ~7% abaixo do stdlib em crud_read puro.",
+                    "Overhead mínimo (~3–6%) aparece apenas em leitura pura no limite da CPU.",
                 ],
             },
             {
                 "id": "node-express",
-                "name": "Node + Express 5",
+                "name": "Node · Express 5",
                 "short": "Node Express",
-                "runtime": "Node 24, better-sqlite3, pg-query-stream, mysql2",
-                "color": "#84cc46",
+                "family": "node",
+                "runtime": "Node 24, better-sqlite3, pg, mysql2",
+                "color": "#6ba866",
                 "pros": [
-                    "better-sqlite3 (C nativo + mmap 1GB) lidera join_report (893 RPS), fts_search (904 RPS) e csv_export SQLite (2,8 RPS).",
-                    "Com streaming único e round-trips corrigidos, dobrou crud_write no PG (1.149 RPS) e bateu 2.770 RPS em MySQL crud_read.",
+                    "#1 geral no mixed_workload (287 RPS SQLite 1000m, p99 323ms) e líder em join/analytics/FTS no SQLite.",
+                    "Em queries DB-bound no Postgres (mixed, top_products), empata com Go e Rust.",
                 ],
                 "cons": [
-                    "Event loop single-threaded limita leitura simples (3.617 RPS SQLite 1000m vs 10.997 Rust).",
-                    "Gasta ~2× mais CPU/req que Rust/Go em transações concorrentes no Postgres.",
+                    "Event loop limita CRUD simples de alto RPS (~30–40% abaixo de Go/Rust em PG/MySQL).",
                 ],
             },
             {
                 "id": "node-nestjs",
-                "name": "Node + NestJS",
+                "name": "Node · NestJS",
                 "short": "Node NestJS",
+                "family": "node",
                 "runtime": "Node 24, NestJS 10, TypeORM",
-                "color": "#e066a6",
+                "color": "#a8739e",
                 "pros": [
-                    "Liderou fts_search no SQLite (910 RPS via query raw em better-sqlite3) e empatou com Express em queries DB-bound no PG/MySQL.",
+                    "2º geral no mixed_workload SQLite (273 RPS); em cargas DB-bound encosta no Express.",
                 ],
                 "cons": [
-                    "Custo de framework/ORM (ValidationPipe + TypeORM) reduz CRUD simples em 35–57% e consome ~144–162 MB anon (2–3× Express).",
+                    "Framework + ORM reduzem CRUD simples em 25–52% e usam 2–3× mais RAM que Express (~145–165 MB).",
                 ],
             },
             {
                 "id": "java-spring",
-                "name": "Java 25 + Spring",
+                "name": "Java 25 · Spring",
                 "short": "Java Spring",
-                "runtime": "Temurin 25, Spring Boot 4, JPA/JdbcTemplate",
-                "color": "#e5b83b",
+                "family": "java",
+                "runtime": "Temurin 25, Spring Boot 4 (aquecido)",
+                "color": "#bfa04a",
                 "pros": [
-                    "Depois de aquecida, bateu Go e Node em join_report no Postgres (254,5 RPS via JdbcTemplate) e csv_export (3,1 RPS).",
+                    "Com JDBC/streaming ajustado, dobrou MySQL read (1.050 RPS) e faz 3,4 RPS em CSV PG (empate com Go).",
                 ],
                 "cons": [
-                    "Cold start C2 JIT custa 2,4× em leitura (430 frio → 1.021 warm); em escritas JPA/Hibernate fica em 472 RPS.",
-                    "Maior pegada de memória: ~470–730 MB anon RSS da JVM.",
+                    "Maior pegada de memória (~460–487 MB anon) e 3–4× menos RPS que Go/Rust em CRUD leve.",
                 ],
             },
             {
                 "id": "node-express-mongo",
-                "name": "Express + Mongo",
+                "name": "Node · Mongo",
                 "short": "Express Mongo",
-                "runtime": "Node 24, mongodb driver (Replica Set ACID)",
-                "color": "#a78bfa",
+                "family": "node",
+                "runtime": "Node 24, mongodb driver",
+                "color": "#8c78bd",
                 "pros": [
-                    "Transações ACID multi-documento reais funcionando com 0 erros em 7 de 8 cenários.",
+                    "Transações ACID multi-documento validadas no Replica Set.",
                 ],
                 "cons": [
-                    "Ficou em último nos cenários relacionais (35 RPS join, timeout no CSV 50k) e atrás do Postgres em escrita e TX com ACID real.",
+                    "Gargalo severo em $lookup multi-coleção e agregações complexas.",
                 ],
             },
-        ],
-        "networks": [
-            {"id": "loopback", "name": "Cluster Loopback", "rtt": "< 1 ms", "desc": "Loadgen no mesmo nó K3s (cgsnap + loadgen na mesma sessão SSH, sem diluição)."},
-            {"id": "loopback-tls", "name": "Loopback + PG TLS", "rtt": "< 1 ms", "desc": "Go + Postgres 1000m compartilhado com sslmode=require (AES-GCM)."},
-            {"id": "wan-cf", "name": "WAN + Cloudflare (GitHub CI)", "rtt": "~200 ms", "desc": "Loadgen rodando no GitHub Actions (ubuntu-24.04) via Cloudflare (cf-cache-status: BYPASS no CSV)."},
         ],
         "caveats": [
             {
-                "id": "mongo-csv-timeout",
+                "id": "two-pod-split",
                 "severity": "alta",
-                "title": "MongoDB 8 deu timeout no CSV 50k (>20s)",
-                "affected": "node-express-mongo (csv_export)",
-                "detail": "4 requisições concorrentes de $lookup em 4 coleções sobre 50.000 pedidos saturaram o Pod de 1000m (db=0,836 cores) sem concluir nenhuma resposta em 20s. Agora contabilizado honestamente como 4 erros e CPU/req=N/A.",
-                "fix": "Para exports em MongoDB, desnormalizar campos no documento de pedido em vez de usar $lookup em tempo de leitura.",
+                "title": "Queda em 2-Pod combina rede/TLS + cota rígida 500m/500m",
+                "affected": "k8s-pod e k8s-gke-sim (PG e MySQL)",
+                "detail": "No sidecar 1000m o banco usa até ~0,95 cores enquanto a API usa 0,05. Em 2 Pods (500m+500m), o DB bate no teto de 0,50 cores em analíticas/mixed enquanto a API fica ociosa — por isso compare k8s-pod vs k8s-gke-sim para isolar o efeito puro de TLS + 0,6ms RTT.",
+                "fix": "Em produção, dimensione CPU do DB de forma independente da API.",
             },
             {
-                "id": "shared-pod-localhost",
+                "id": "durability-parity",
                 "severity": "media",
-                "title": "Pod compartilhado comunica API ↔ DB via localhost",
-                "affected": "Todos os runs de Postgres, MySQL e MongoDB em 1000m",
-                "detail": "Colocar API + DB no mesmo Pod (PodLevelResources 1000m) garante paridade exata de 1.0 vCPU com SQLite 1000m, mas remove o salto de rede entre nós/Service (TCP loopback em vez de kube-proxy/VXLAN).",
-                "fix": "Em produção multi-nó com DB gerenciado, some ~0,3 a 2 ms de RTT por round-trip SQL.",
-            },
-            {
-                "id": "durability-modes",
-                "severity": "media",
-                "title": "Compare durável com durável e async com SQLite NORMAL",
+                "title": "Compare durável estrito com estrito, e async com async",
                 "affected": "crud_write, tx_orders, io_in_tx",
-                "detail": "SQLite WAL com synchronous=NORMAL não faz fsync por commit; o equivalente direto no Postgres é postgres-async (synchronous_commit=off) e no MySQL é mysql-async (flush=2 + sync_binlog=0). Ambas as variantes estão medidas lado a lado.",
-                "fix": "Use os filtros do Explorador para comparar durável vs async conforme o requisito de RPO do seu sistema.",
+                "detail": "SQLite padrão usa synchronous=NORMAL (sem fsync por commit), equivalente ao Postgres async (off) e MySQL async (flush=2). O equivalente durável estrito do SQLite é FULL / Batch-FULL.",
+                "fix": "Use o bloco de Durabilidade ou o filtro de modo no Explorador.",
             },
             {
-                "id": "sqlite-batch-tradeoff",
-                "severity": "baixa",
-                "title": "SQLite Batch TX (SAVEPOINT) troca latência em baixa carga por vazão",
-                "affected": "rust-poem / go-stdlib (sqlite-batch)",
-                "detail": "Agrupa escritas concorrentes numa janela de até 1 ms (máx. 32 ops) em 1 BEGIN IMMEDIATE com SAVEPOINT individual para preservar erros HTTP por request. Dobra tx_orders, mas não resolve io_in_tx (~36 RPS) e soma até 1 ms em carga unitária.",
-                "fix": "Indicado apenas para cargas com escritas concorrentes curtas em single-node.",
+                "id": "sqlite-io-wall",
+                "severity": "media",
+                "title": "I/O externo dentro da transação trava o SQLite",
+                "affected": "Todos os modos SQLite (io_in_tx)",
+                "detail": "Com 25ms de HTTP dentro da transação, o lock único de escrita limita SQLite a 29–38 RPS mesmo com Batch TX ou 1000m.",
+                "fix": "Nunca mantenha chamadas de rede abertas dentro de uma transação SQLite.",
             },
             {
-                "id": "single-run-variance",
+                "id": "mongo-errors",
+                "severity": "alta",
+                "title": "MongoDB 8 teve erros em 3 cenários sob 1000m",
+                "affected": "node-express-mongo (top_products, csv_export, crud_write)",
+                "detail": "top_products (16 timeouts) e csv_export (358 resets) falharam sob $lookup em 50k pedidos; crud_write teve 387 erros em 1.520 reqs.",
+                "fix": "Modelagem orientada a documentos exige desnormalização para evitar $lookup pesado.",
+            },
+            {
+                "id": "single-run",
                 "severity": "baixa",
-                "title": "Rodada única de 12s (20s no CSV) por cenário",
-                "affected": "Todas as 29 configurações",
-                "detail": "Todas as rodadas passaram em banco zerado, ordem read-only-first, sem saturação da VM (máx. 89,8%) e sem diluição de janela, mas pequenas oscilações (<5%, ex. Btrfs flush em image_upload) podem ocorrer em rodada única.",
-                "fix": "Diferenças abaixo de 5% devem ser tratadas como empate técnico.",
+                "title": "Rodada única por cenário (0 erros nos 407 runs SQL)",
+                "affected": "45 configurações · VM pico 90,7%",
+                "detail": "Todos os 407 runs SQL concluíram com 0 erros e banco limpo por stack, mas variações abaixo de ~5% ficam dentro do ruído de uma rodada única.",
+                "fix": "Trate diferenças menores que 5% como empate técnico.",
             },
         ],
         "runs": runs,
