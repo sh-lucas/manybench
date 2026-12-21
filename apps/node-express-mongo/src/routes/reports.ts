@@ -244,9 +244,9 @@ export function reportsRouter(db: MongoDb): Router {
       {
         $setWindowFields: {
           partitionBy: '$category_id',
-          sortBy: { total_revenue_cents: -1, product_id: 1 },
+          sortBy: { total_revenue_cents: -1 },
           output: {
-            category_rank: { $documentNumber: {} },
+            category_rank: { $rank: {} },
             category_total_revenue: {
               $sum: '$total_revenue_cents',
               window: { documents: ['unbounded', 'unbounded'] },

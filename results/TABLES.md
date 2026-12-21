@@ -47,6 +47,8 @@
 | `java-spring_mysql_loopback_1000m` | java-spring | mysql | durable | loopback | 1000m | 60.0 | 109.07 | 9372.70 | 0.231 | 0.732 | 16202.0 | 534.7 | 1062.6 | 62.3% | 0 |
 | `rust-poem_mysql_k8s-gke-sim_500m+500m` | rust-poem | mysql | durable | k8s-gke-sim | 500m+500m | 45.0 | 159.19 | 13289.04 | 0.013 | 0.498 | 11485.6 | 9.8 | 923.2 | 38.4% | 0 |
 | `rust-poem_mysql_k8s-pod_500m+500m` | rust-poem | mysql | durable | k8s-pod | 500m+500m | 43.0 | 128.03 | 12477.32 | 0.011 | 0.489 | 11930.2 | 5.9 | 896.7 | 39.2% | 0 |
+| `go-stdlib_mysql_k8s-gke-sim_500m+500m` | go-stdlib | mysql | durable | k8s-gke-sim | 500m+500m | 41.7 | 184.93 | 12585.27 | 0.019 | 0.497 | 12598.1 | 9.1 | 808.3 | 36.9% | 0 |
+| `go-stdlib_mysql_k8s-pod_500m+500m` | go-stdlib | mysql | durable | k8s-pod | 500m+500m | 38.6 | 196.27 | 9795.16 | 0.014 | 0.487 | 13396.4 | 8.5 | 856.7 | 38.3% | 0 |
 
 ## Scenario: `crud_read`
 
@@ -60,6 +62,7 @@
 | `go-stdlib_mysql_loopback_1000m` | go-stdlib | mysql | durable | loopback | 1000m | 4477.0 | 6.13 | 23.69 | 0.484 | 0.483 | 221.3 | 7.8 | 330.9 | 86.4% | 0 |
 | `node-express_sqlite_loopback_1000m` | node-express | sqlite | durable | loopback | 1000m | 4367.6 | 6.60 | 15.39 | 0.751 | 0.000 | 175.4 | 49.6 | 0.0 | 73.4% | 0 |
 | `go-gin_mysql_loopback_1000m` | go-gin | mysql | durable | loopback | 1000m | 4330.1 | 6.41 | 23.79 | 0.485 | 0.470 | 227.8 | 8.1 | 338.4 | 85.8% | 0 |
+| `go-stdlib_mysql_k8s-pod_500m+500m` | go-stdlib | mysql | durable | k8s-pod | 500m+500m | 4009.9 | 6.93 | 24.99 | 0.478 | 0.475 | 237.7 | 8.2 | 338.6 | 86.6% | 0 |
 | `go-stdlib_sqlite_loopback_500m` | go-stdlib | sqlite | durable | loopback | 500m | 3897.2 | 3.58 | 62.74 | 0.491 | 0.000 | 128.4 | 10.8 | 0.0 | 49.0% | 0 |
 | `go-stdlib_postgres_loopback_1000m` | go-stdlib | postgres | durable | loopback | 1000m | 3881.8 | 6.84 | 28.92 | 0.497 | 0.472 | 257.2 | 8.1 | 208.7 | 84.7% | 0 |
 | `rust-poem_postgres_loopback_1000m` | rust-poem | postgres | durable | loopback | 1000m | 3808.9 | 6.68 | 29.30 | 0.326 | 0.641 | 260.5 | 3.4 | 258.3 | 88.5% | 0 |
@@ -67,6 +70,7 @@
 | `go-stdlib_postgres_k8s-pod_500m+500m` | go-stdlib | postgres | durable | k8s-pod | 500m+500m | 3650.0 | 7.14 | 33.90 | 0.480 | 0.423 | 254.1 | 8.4 | 215.2 | 83.5% | 0 |
 | `rust-poem_mysql_k8s-pod_500m+500m` | rust-poem | mysql | durable | k8s-pod | 500m+500m | 3611.6 | 7.52 | 29.35 | 0.332 | 0.492 | 228.0 | 3.9 | 339.9 | 83.0% | 0 |
 | `go-stdlib_postgres-tls_loopback-tls_1000m` | go-stdlib | postgres | tls | loopback-tls | 1000m | 3345.2 | 7.69 | 32.58 | 0.462 | 0.516 | 298.8 | 9.6 | 218.3 | 84.0% | 0 |
+| `go-stdlib_mysql_k8s-gke-sim_500m+500m` | go-stdlib | mysql | durable | k8s-gke-sim | 500m+500m | 3300.2 | 8.01 | 33.87 | 0.442 | 0.480 | 290.4 | 8.4 | 339.9 | 82.9% | 0 |
 | `go-stdlib_postgres_k8s-gke-sim_500m+500m` | go-stdlib | postgres | durable | k8s-gke-sim | 500m+500m | 3157.4 | 8.42 | 38.22 | 0.456 | 0.482 | 306.6 | 9.7 | 205.0 | 83.6% | 0 |
 | `rust-poem_postgres_k8s-pod_500m+500m` | rust-poem | postgres | durable | k8s-pod | 500m+500m | 2796.8 | 8.60 | 39.20 | 0.259 | 0.475 | 275.0 | 4.1 | 266.4 | 77.3% | 0 |
 | `node-express_sqlite_loopback_500m` | node-express | sqlite | durable | loopback | 500m | 2718.5 | 6.74 | 44.93 | 0.501 | 0.000 | 184.4 | 48.4 | 0.0 | 47.6% | 0 |
@@ -114,6 +118,8 @@
 | `go-stdlib_sqlite_loopback_500m` | go-stdlib | sqlite | durable | loopback | 500m | 225.4 | 96.73 | 309.35 | 0.490 | 0.000 | 2225.3 | 10.3 | 0.0 | 33.1% | 0 |
 | `java-spring_mysql_loopback_1000m` | java-spring | mysql | durable | loopback | 1000m | 187.1 | 108.92 | 314.94 | 0.459 | 0.533 | 5465.3 | 491.4 | 353.3 | 60.6% | 0 |
 | `rust-poem_mysql_k8s-pod_500m+500m` | rust-poem | mysql | durable | k8s-pod | 500m+500m | 173.0 | 109.16 | 465.22 | 0.036 | 0.505 | 3128.4 | 3.9 | 370.0 | 41.7% | 0 |
+| `go-stdlib_mysql_k8s-pod_500m+500m` | go-stdlib | mysql | durable | k8s-pod | 500m+500m | 170.9 | 111.71 | 390.26 | 0.056 | 0.494 | 3301.9 | 8.2 | 358.4 | 40.6% | 0 |
+| `go-stdlib_mysql_k8s-gke-sim_500m+500m` | go-stdlib | mysql | durable | k8s-gke-sim | 500m+500m | 163.2 | 110.34 | 428.38 | 0.061 | 0.510 | 3499.7 | 8.6 | 359.1 | 38.2% | 0 |
 | `rust-poem_mysql_k8s-gke-sim_500m+500m` | rust-poem | mysql | durable | k8s-gke-sim | 500m+500m | 162.5 | 109.43 | 488.94 | 0.037 | 0.493 | 3351.1 | 5.7 | 370.1 | 39.9% | 0 |
 
 ## Scenario: `join_report`
@@ -148,7 +154,9 @@
 | `go-stdlib_postgres_k8s-pod_500m+500m` | go-stdlib | postgres | durable | k8s-pod | 500m+500m | 132.6 | 105.57 | 284.95 | 0.073 | 0.488 | 4426.0 | 8.5 | 173.5 | 39.9% | 0 |
 | `go-stdlib_postgres_k8s-gke-sim_500m+500m` | go-stdlib | postgres | durable | k8s-gke-sim | 500m+500m | 129.0 | 104.11 | 306.16 | 0.078 | 0.501 | 4627.6 | 8.7 | 176.3 | 39.0% | 0 |
 | `rust-poem_mysql_k8s-pod_500m+500m` | rust-poem | mysql | durable | k8s-pod | 500m+500m | 86.7 | 192.43 | 399.00 | 0.030 | 0.505 | 6170.3 | 3.9 | 370.6 | 35.8% | 0 |
+| `go-stdlib_mysql_k8s-pod_500m+500m` | go-stdlib | mysql | durable | k8s-pod | 500m+500m | 85.6 | 188.28 | 394.35 | 0.044 | 0.488 | 6473.1 | 8.4 | 358.5 | 36.7% | 0 |
 | `rust-poem_mysql_k8s-gke-sim_500m+500m` | rust-poem | mysql | durable | k8s-gke-sim | 500m+500m | 85.2 | 195.67 | 395.74 | 0.030 | 0.488 | 6346.7 | 6.2 | 370.8 | 35.2% | 0 |
+| `go-stdlib_mysql_k8s-gke-sim_500m+500m` | go-stdlib | mysql | durable | k8s-gke-sim | 500m+500m | 83.1 | 195.56 | 383.67 | 0.049 | 0.497 | 6748.3 | 8.9 | 359.5 | 39.1% | 0 |
 
 ## Scenario: `analytics_report`
 
@@ -182,7 +190,9 @@
 | `node-express_postgres_k8s-pod_500m+500m` | node-express | postgres | durable | k8s-pod | 500m+500m | 12.2 | 1205.93 | 1826.13 | 0.017 | 0.517 | 43897.0 | 47.2 | 239.4 | 35.6% | 0 |
 | `node-express_postgres_k8s-gke-sim_500m+500m` | node-express | postgres | durable | k8s-gke-sim | 500m+500m | 11.9 | 1269.48 | 2384.31 | 0.020 | 0.513 | 46176.6 | 42.1 | 231.4 | 35.0% | 0 |
 | `rust-poem_mysql_k8s-pod_500m+500m` | rust-poem | mysql | durable | k8s-pod | 500m+500m | 7.2 | 2096.65 | 2705.35 | 0.002 | 0.543 | 75160.3 | 3.9 | 407.1 | 34.5% | 0 |
+| `go-stdlib_mysql_k8s-gke-sim_500m+500m` | go-stdlib | mysql | durable | k8s-gke-sim | 500m+500m | 7.2 | 2353.47 | 3290.53 | 0.006 | 0.514 | 73804.4 | 8.9 | 380.4 | 32.7% | 0 |
 | `rust-poem_mysql_k8s-gke-sim_500m+500m` | rust-poem | mysql | durable | k8s-gke-sim | 500m+500m | 6.8 | 2196.14 | 3717.68 | 0.002 | 0.495 | 75751.4 | 6.2 | 407.6 | 34.3% | 0 |
+| `go-stdlib_mysql_k8s-pod_500m+500m` | go-stdlib | mysql | durable | k8s-pod | 500m+500m | 6.3 | 2809.42 | 4633.62 | 0.002 | 0.499 | 82780.3 | 7.9 | 384.4 | 33.2% | 0 |
 
 ## Scenario: `top_products`
 
@@ -217,6 +227,8 @@
 | `go-stdlib_sqlite_loopback_500m` | go-stdlib | sqlite | durable | loopback | 500m | 2.9 | 3593.95 | 10408.13 | 0.491 | 0.000 | 173279.6 | 8.8 | 0.0 | 30.3% | 0 |
 | `rust-poem_mysql_k8s-gke-sim_500m+500m` | rust-poem | mysql | durable | k8s-gke-sim | 500m+500m | 1.1 | 10525.62 | 11634.92 | 0.001 | 0.517 | 478019.8 | 6.2 | 728.9 | 34.8% | 0 |
 | `rust-poem_mysql_k8s-pod_500m+500m` | rust-poem | mysql | durable | k8s-pod | 500m+500m | 0.6 | 10893.90 | 11265.62 | 0.001 | 0.549 | 973991.6 | 4.2 | 714.1 | 36.2% | 0 |
+| `go-stdlib_mysql_k8s-gke-sim_500m+500m` | go-stdlib | mysql | durable | k8s-gke-sim | 500m+500m | 0.5 | 8851.64 | 11656.10 | 0.004 | 0.519 | 1074300.5 | 8.7 | 693.4 | 32.8% | 0 |
+| `go-stdlib_mysql_k8s-pod_500m+500m` | go-stdlib | mysql | durable | k8s-pod | 500m+500m | 0.5 | 10829.50 | 11730.86 | 0.001 | 0.501 | 1050944.2 | 7.9 | 649.6 | 35.6% | 0 |
 
 ## Scenario: `csv_export`
 
@@ -244,7 +256,9 @@
 | `go-stdlib_sqlite_loopback_500m` | go-stdlib | sqlite | durable | loopback | 500m | 1.4 | 2699.60 | 3225.03 | 0.494 | 0.000 | 357699.6 | 9.6 | 0.0 | 32.2% | 0 |
 | `node-nestjs_mysql_loopback_1000m` | node-nestjs | mysql | durable | loopback | 1000m | 1.4 | 2702.70 | 4071.59 | 0.449 | 0.552 | 761563.4 | 175.2 | 755.0 | 65.4% | 0 |
 | `rust-poem_mysql_k8s-pod_500m+500m` | rust-poem | mysql | durable | k8s-pod | 500m+500m | 1.2 | 2999.35 | 4970.37 | 0.084 | 0.512 | 476893.2 | 7.4 | 752.3 | 45.3% | 0 |
+| `go-stdlib_mysql_k8s-pod_500m+500m` | go-stdlib | mysql | durable | k8s-pod | 500m+500m | 1.2 | 3098.31 | 4166.27 | 0.184 | 0.507 | 563294.7 | 7.6 | 735.0 | 43.4% | 0 |
 | `rust-poem_mysql_k8s-gke-sim_500m+500m` | rust-poem | mysql | durable | k8s-gke-sim | 500m+500m | 1.1 | 3041.96 | 4607.28 | 0.082 | 0.496 | 513411.0 | 9.6 | 803.3 | 42.2% | 0 |
+| `go-stdlib_mysql_k8s-gke-sim_500m+500m` | go-stdlib | mysql | durable | k8s-gke-sim | 500m+500m | 1.1 | 3364.40 | 4408.80 | 0.177 | 0.494 | 595668.9 | 8.3 | 720.8 | 43.3% | 0 |
 | `node-express_sqlite_loopback_500m` | node-express | sqlite | durable | loopback | 500m | 1.1 | 3681.54 | 6485.35 | 0.497 | 0.000 | 478814.8 | 63.3 | 0.0 | 33.9% | 0 |
 | `node-express_postgres_k8s-pod_500m+500m` | node-express | postgres | durable | k8s-pod | 500m+500m | 0.9 | 3882.15 | 4361.59 | 0.487 | 0.140 | 716794.0 | 74.6 | 184.3 | 42.4% | 0 |
 | `rust-poem_sqlite_loopback_1000m` | rust-poem | sqlite | durable | loopback | 1000m | 0.9 | 3936.40 | 5380.53 | 0.991 | 0.000 | 1112382.6 | 19.7 | 0.0 | 60.3% | 0 |
@@ -288,7 +302,9 @@
 | `node-express_sqlite_loopback_500m` | node-express | sqlite | durable | loopback | 500m | 906.0 | 8.31 | 56.24 | 0.426 | 0.000 | 482.6 | 50.3 | 0.0 | 41.1% | 0 |
 | `rust-poem_mysql_loopback_1000m` | rust-poem | mysql | durable | loopback | 1000m | 895.9 | 13.97 | 80.56 | 0.147 | 0.503 | 755.5 | 5.7 | 1047.9 | 69.2% | 0 |
 | `node-nestjs_sqlite_loopback_1000m` | node-nestjs | sqlite | durable | loopback | 1000m | 872.6 | 11.49 | 66.86 | 0.632 | 0.000 | 747.4 | 168.4 | 0.0 | 48.6% | 0 |
+| `go-stdlib_mysql_k8s-pod_500m+500m` | go-stdlib | mysql | durable | k8s-pod | 500m+500m | 819.0 | 15.05 | 103.56 | 0.176 | 0.436 | 764.0 | 8.1 | 873.0 | 66.6% | 0 |
 | `node-nestjs_postgres_loopback_1000m` | node-nestjs | postgres | durable | loopback | 1000m | 772.9 | 18.38 | 48.47 | 0.497 | 0.455 | 1271.1 | 167.8 | 230.4 | 80.4% | 0 |
+| `go-stdlib_mysql_k8s-gke-sim_500m+500m` | go-stdlib | mysql | durable | k8s-gke-sim | 500m+500m | 764.4 | 16.15 | 114.93 | 0.191 | 0.456 | 845.9 | 8.3 | 794.6 | 68.7% | 0 |
 | `node-express_mysql_loopback_1000m` | node-express | mysql | durable | loopback | 1000m | 678.0 | 17.14 | 116.14 | 0.327 | 0.395 | 1085.0 | 124.4 | 1059.9 | 67.5% | 0 |
 | `rust-poem_mysql_k8s-pod_500m+500m` | rust-poem | mysql | durable | k8s-pod | 500m+500m | 643.4 | 17.61 | 161.35 | 0.111 | 0.424 | 832.5 | 5.9 | 947.0 | 59.6% | 0 |
 | `java-spring_postgres_loopback_1000m` | java-spring | postgres | durable | loopback | 1000m | 574.4 | 24.76 | 67.57 | 0.661 | 0.324 | 1743.0 | 509.7 | 319.6 | 83.5% | 0 |
@@ -328,9 +344,11 @@
 | `rust-poem_mysql_k8s-pod_500m+500m` | rust-poem | mysql | durable | k8s-pod | 500m+500m | 797.3 | 26.50 | 98.23 | 0.159 | 0.488 | 811.6 | 5.9 | 956.6 | 68.6% | 0 |
 | `node-express_postgres_loopback_1000m` | node-express | postgres | durable | loopback | 1000m | 769.2 | 29.60 | 60.28 | 0.421 | 0.543 | 1269.6 | 139.5 | 262.8 | 79.2% | 0 |
 | `go-stdlib_postgres-tls_loopback-tls_1000m` | go-stdlib | postgres | tls | loopback-tls | 1000m | 765.1 | 28.80 | 59.73 | 0.289 | 0.696 | 1315.0 | 9.2 | 208.3 | 81.1% | 0 |
+| `go-stdlib_mysql_k8s-pod_500m+500m` | go-stdlib | mysql | durable | k8s-pod | 500m+500m | 733.4 | 28.89 | 127.88 | 0.212 | 0.478 | 967.8 | 8.4 | 878.8 | 70.0% | 0 |
 | `node-nestjs_mysql_loopback_1000m` | node-nestjs | mysql | durable | loopback | 1000m | 712.8 | 30.12 | 117.07 | 0.440 | 0.483 | 1329.3 | 183.3 | 1028.5 | 77.8% | 0 |
 | `rust-poem_mysql_k8s-gke-sim_500m+500m` | rust-poem | mysql | durable | k8s-gke-sim | 500m+500m | 626.4 | 31.19 | 94.50 | 0.151 | 0.476 | 1041.3 | 9.8 | 975.2 | 66.9% | 0 |
 | `go-stdlib_postgres_k8s-pod_500m+500m` | go-stdlib | postgres | durable | k8s-pod | 500m+500m | 608.3 | 37.19 | 98.72 | 0.210 | 0.495 | 1194.9 | 9.3 | 189.8 | 66.1% | 0 |
+| `go-stdlib_mysql_k8s-gke-sim_500m+500m` | go-stdlib | mysql | durable | k8s-gke-sim | 500m+500m | 602.2 | 30.18 | 145.82 | 0.205 | 0.501 | 1171.1 | 8.9 | 799.2 | 64.1% | 0 |
 | `node-express_mysql_loopback_1000m` | node-express | mysql | durable | loopback | 1000m | 598.8 | 35.25 | 148.71 | 0.412 | 0.525 | 1600.8 | 124.9 | 1064.1 | 79.0% | 0 |
 | `rust-poem_postgres_k8s-pod_500m+500m` | rust-poem | postgres | durable | k8s-pod | 500m+500m | 593.5 | 40.35 | 97.51 | 0.121 | 0.488 | 1054.7 | 6.2 | 374.1 | 62.8% | 0 |
 | `node-express_postgres_k8s-pod_500m+500m` | node-express | postgres | durable | k8s-pod | 500m+500m | 584.2 | 38.83 | 94.26 | 0.401 | 0.477 | 1538.9 | 57.6 | 261.3 | 77.0% | 0 |
@@ -364,7 +382,9 @@
 | `rust-poem_postgres_k8s-pod_500m+500m` | rust-poem | postgres | durable | k8s-pod | 500m+500m | 523.4 | 44.18 | 75.85 | 0.165 | 0.465 | 1238.5 | 6.2 | 377.6 | 74.9% | 0 |
 | `node-express_mysql-async_loopback_1000m` | node-express | mysql | async | loopback | 1000m | 522.3 | 41.14 | 158.81 | 0.536 | 0.299 | 1622.7 | 125.4 | 908.8 | 69.6% | 0 |
 | `rust-poem_mysql_loopback_1000m` | rust-poem | mysql | durable | loopback | 1000m | 519.6 | 41.30 | 164.63 | 0.161 | 0.401 | 1102.4 | 6.3 | 1059.1 | 69.3% | 0 |
+| `go-stdlib_mysql_k8s-pod_500m+500m` | go-stdlib | mysql | durable | k8s-pod | 500m+500m | 514.2 | 43.24 | 138.23 | 0.237 | 0.429 | 1333.9 | 8.4 | 882.6 | 78.0% | 0 |
 | `rust-poem_mysql_k8s-pod_500m+500m` | rust-poem | mysql | durable | k8s-pod | 500m+500m | 504.4 | 43.22 | 146.18 | 0.163 | 0.420 | 1155.3 | 5.9 | 961.2 | 72.9% | 0 |
+| `go-stdlib_mysql_k8s-gke-sim_500m+500m` | go-stdlib | mysql | durable | k8s-gke-sim | 500m+500m | 468.1 | 46.74 | 144.67 | 0.237 | 0.449 | 1536.9 | 9.0 | 803.0 | 76.8% | 0 |
 | `rust-poem_postgres_k8s-gke-sim_500m+500m` | rust-poem | postgres | durable | k8s-gke-sim | 500m+500m | 452.1 | 50.18 | 98.65 | 0.171 | 0.491 | 1463.2 | 8.2 | 383.4 | 70.2% | 0 |
 | `go-stdlib_postgres_k8s-gke-sim_500m+500m` | go-stdlib | postgres | durable | k8s-gke-sim | 500m+500m | 441.7 | 49.10 | 102.04 | 0.257 | 0.499 | 1710.2 | 10.1 | 190.0 | 73.5% | 0 |
 | `rust-poem_mysql_k8s-gke-sim_500m+500m` | rust-poem | mysql | durable | k8s-gke-sim | 500m+500m | 432.6 | 48.88 | 187.90 | 0.160 | 0.422 | 1386.6 | 9.8 | 978.7 | 72.4% | 0 |
@@ -415,11 +435,13 @@
 | `go-stdlib_sqlite_loopback_500m` | go-stdlib | sqlite | durable | loopback | 500m | 234.4 | 10.67 | 530.90 | 0.238 | 0.000 | 1060.4 | 13.2 | 0.0 | 35.4% | 0 |
 | `java-spring_postgres_loopback_1000m` | java-spring | postgres | durable | loopback | 1000m | 232.0 | 17.51 | 427.53 | 0.507 | 0.125 | 2772.2 | 522.6 | 327.0 | 58.3% | 0 |
 | `go-stdlib_postgres_loopback_1000m` | go-stdlib | postgres | durable | loopback | 1000m | 223.2 | 10.62 | 491.03 | 0.173 | 0.072 | 1148.2 | 9.5 | 209.5 | 35.7% | 0 |
+| `go-stdlib_mysql_k8s-pod_500m+500m` | go-stdlib | mysql | durable | k8s-pod | 500m+500m | 216.3 | 13.01 | 300.02 | 0.183 | 0.108 | 1344.7 | 9.4 | 883.8 | 37.2% | 0 |
 | `node-nestjs_postgres_loopback_1000m` | node-nestjs | postgres | durable | loopback | 1000m | 214.8 | 21.79 | 173.64 | 0.594 | 0.135 | 3492.4 | 248.8 | 212.3 | 62.8% | 0 |
 | `rust-poem_postgres_k8s-gke-sim_500m+500m` | rust-poem | postgres | durable | k8s-gke-sim | 500m+500m | 209.9 | 22.24 | 137.08 | 0.334 | 0.122 | 2175.2 | 17.4 | 386.8 | 47.4% | 0 |
 | `go-stdlib_postgres_k8s-gke-sim_500m+500m` | go-stdlib | postgres | durable | k8s-gke-sim | 500m+500m | 200.4 | 12.84 | 493.40 | 0.176 | 0.080 | 1275.9 | 9.5 | 206.5 | 37.3% | 0 |
 | `node-express_mysql_loopback_1000m` | node-express | mysql | durable | loopback | 1000m | 197.7 | 17.44 | 969.43 | 0.381 | 0.101 | 2488.1 | 175.8 | 1034.0 | 48.0% | 0 |
 | `rust-poem_sqlite_loopback_500m` | rust-poem | sqlite | durable | loopback | 500m | 197.3 | 25.42 | 164.79 | 0.335 | 0.000 | 1728.8 | 47.6 | 0.0 | 37.4% | 0 |
+| `go-stdlib_mysql_k8s-gke-sim_500m+500m` | go-stdlib | mysql | durable | k8s-gke-sim | 500m+500m | 197.0 | 13.22 | 1282.10 | 0.163 | 0.097 | 1382.9 | 9.8 | 803.7 | 37.1% | 0 |
 | `rust-poem_mysql_loopback_1000m` | rust-poem | mysql | durable | loopback | 1000m | 196.2 | 18.18 | 587.34 | 0.309 | 0.129 | 2231.9 | 16.3 | 1017.9 | 44.4% | 0 |
 | `node-express_sqlite_loopback_500m` | node-express | sqlite | durable | loopback | 500m | 193.7 | 16.35 | 93.18 | 0.370 | 0.000 | 1975.2 | 97.9 | 0.0 | 34.2% | 0 |
 | `rust-poem_postgres_k8s-pod_500m+500m` | rust-poem | postgres | durable | k8s-pod | 500m+500m | 193.2 | 18.26 | 555.09 | 0.295 | 0.087 | 2043.2 | 13.9 | 213.8 | 43.2% | 0 |
