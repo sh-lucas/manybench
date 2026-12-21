@@ -1,0 +1,72 @@
+{
+  "meta": {
+    "stack": "go-stdlib-cgo",
+    "db": "sqlite",
+    "db_mode": "durable",
+    "topology": "sidecar",
+    "net": "loopback",
+    "cpu_limit": "500m",
+    "shared_pod": true,
+    "label": "go-stdlib-cgo_sqlite_loopback_500m"
+  },
+  "load": {
+    "scenario": "csv_export",
+    "target_url": "http://10.43.224.189:8080",
+    "concurrency": 4,
+    "warmup_sec": 0,
+    "duration_sec": 20,
+    "total_reqs": 38,
+    "success_reqs": 38,
+    "error_reqs": 0,
+    "status_counts": {
+      "200": 38
+    },
+    "rps": 1.9,
+    "success_rps": 1.9,
+    "bytes_read": 243126888,
+    "mb_per_sec": 11.59,
+    "latency_ms_mean": 1987.967,
+    "latency_ms_p50": 1888.269,
+    "latency_ms_p90": 2502.246,
+    "latency_ms_p95": 2685.291,
+    "latency_ms_p99": 3384.338,
+    "latency_ms_max": 3384.338
+  },
+  "telemetry": {
+    "window_sec": 20.317,
+    "cores_denom_sec": 20.317,
+    "vm_cpu_pct": 32.46,
+    "api": {
+      "usage_usec": 10004978,
+      "user_usec": 9535076,
+      "system_usec": 469903,
+      "avg_cores": 0.4924,
+      "cpu_usec_per_req": 263288.89,
+      "nr_periods": 202,
+      "nr_throttled": 200,
+      "throttled_pct": 99.01,
+      "throttled_usec": 19573249,
+      "mem_current_mb": 24.35,
+      "mem_peak_mb": 26.33,
+      "mem_anon_mb": 23.3,
+      "mem_file_mb": 0.03
+    },
+    "db": null,
+    "pod": {
+      "usage_usec": 10004978,
+      "user_usec": 9532340,
+      "system_usec": 472638,
+      "avg_cores": 0.4924,
+      "cpu_usec_per_req": 263288.89,
+      "nr_periods": 202,
+      "nr_throttled": 200,
+      "throttled_pct": 99.01,
+      "throttled_usec": 26325800,
+      "mem_current_mb": 35.52,
+      "mem_peak_mb": 71.36,
+      "mem_anon_mb": 23.34,
+      "mem_file_mb": 10.93
+    },
+    "total_cpu_usec_per_req": 263288.89
+  }
+}
