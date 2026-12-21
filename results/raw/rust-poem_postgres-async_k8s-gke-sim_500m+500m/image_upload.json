@@ -1,0 +1,72 @@
+{
+  "meta": {
+    "stack": "rust-poem",
+    "db": "postgres",
+    "db_mode": "async",
+    "topology": "k8s-gke-sim",
+    "net": "k8s-gke-sim",
+    "cpu_limit": "500m+500m",
+    "shared_pod": false,
+    "label": "rust-poem_postgres-async_k8s-gke-sim_500m+500m"
+  },
+  "load": {
+    "scenario": "image_upload",
+    "target_url": "http://10.43.3.33:8080",
+    "concurrency": 8,
+    "warmup_sec": 0,
+    "duration_sec": 12.001,
+    "total_reqs": 3307,
+    "success_reqs": 3307,
+    "error_reqs": 0,
+    "status_counts": {
+      "201": 3307
+    },
+    "rps": 275.56,
+    "success_rps": 275.56,
+    "bytes_read": 600371,
+    "mb_per_sec": 0.05,
+    "latency_ms_mean": 28.999,
+    "latency_ms_p50": 15.119,
+    "latency_ms_p90": 59.675,
+    "latency_ms_p95": 63.159,
+    "latency_ms_p99": 72.582,
+    "latency_ms_max": 1245.949
+  },
+  "telemetry": {
+    "window_sec": 12.327,
+    "cores_denom_sec": 12.327,
+    "vm_cpu_pct": 51.77,
+    "api": {
+      "usage_usec": 5050784,
+      "user_usec": 3164033,
+      "system_usec": 1886750,
+      "avg_cores": 0.4097,
+      "cpu_usec_per_req": 1527.3,
+      "nr_periods": 110,
+      "nr_throttled": 93,
+      "throttled_pct": 84.55,
+      "throttled_usec": 5400774,
+      "mem_current_mb": 506.03,
+      "mem_peak_mb": 513.52,
+      "mem_anon_mb": 12.13,
+      "mem_file_mb": 485.61
+    },
+    "db": {
+      "usage_usec": 1094211,
+      "user_usec": 635398,
+      "system_usec": 458813,
+      "avg_cores": 0.0888,
+      "cpu_usec_per_req": 330.88,
+      "nr_periods": 119,
+      "nr_throttled": 0,
+      "throttled_pct": 0.0,
+      "throttled_usec": 0,
+      "mem_current_mb": 380.97,
+      "mem_peak_mb": 429.74,
+      "mem_anon_mb": 176.37,
+      "mem_file_mb": 183.95
+    },
+    "pod": null,
+    "total_cpu_usec_per_req": 1858.18
+  }
+}
