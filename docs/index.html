@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=3.1" />
+  <link rel="stylesheet" href="styles.css?v=3.2" />
 </head>
 <body>
   <header class="site-header">
@@ -58,7 +58,7 @@
           <span class="kicker">01</span>
           <div>
             <h2>Carga mista (70% leitura · 20% escrita · 10% update)</h2>
-            <p class="section-sub">Simulação geral de produção (30s, concorrência 32) em banco limpo de 65.050 linhas misturando leituras pontuais, consultas complexas, inserções/pedidos e atualizações.</p>
+            <p class="section-sub">30s · concorrência 32 · base limpa de 65.050 linhas.</p>
           </div>
         </div>
 
@@ -89,7 +89,6 @@
           <span class="kicker">02</span>
           <div>
             <h2>Arquiteturas: embarcado vs sidecar vs rede</h2>
-            <p class="section-sub">Como o desempenho muda ao sair do SQLite no mesmo processo para um banco sidecar (127.0.0.1) e para 2 Pods separados na rede K8s (500m + 500m).</p>
           </div>
         </div>
 
@@ -117,7 +116,6 @@
         <div class="chart-block">
           <div class="chart-head">
             <h3>Mapa completo por cenário (RPS)</h3>
-            <span class="muted" id="arch-matrix-note">Destaque indica o maior RPS em cada linha</span>
           </div>
           <div class="table-wrap">
             <table class="clean-table matrix-table" id="arch-matrix-table">
@@ -140,7 +138,6 @@
         <div class="chart-block">
           <div class="chart-head">
             <h3>Custo isolado de TLS no mesmo Pod (Go + PG 1000m)</h3>
-            <span class="muted">Sem divisão 500m/500m e sem RTT artificial — só AES-GCM</span>
           </div>
           <div class="chart-frame" id="chart-tls-delta"></div>
           <p class="chart-caption" id="tls-caption"></p>
@@ -153,7 +150,6 @@
           <span class="kicker">03</span>
           <div>
             <h2>Linguagens e frameworks</h2>
-            <p class="section-sub">Comparação controlada mantendo o mesmo banco e topologia fixos.</p>
           </div>
         </div>
 
@@ -204,7 +200,6 @@
           <span class="kicker">04</span>
           <div>
             <h2>Bancos de dados</h2>
-            <p class="section-sub">PostgreSQL 17 vs MySQL 8.4 (OLTP simples vs SQL analítico) e panorama dos 4 bancos na mesma linguagem.</p>
           </div>
         </div>
 
@@ -247,8 +242,7 @@
         <div class="section-head">
           <span class="kicker">05</span>
           <div>
-            <h2>Escritas e durabilidade (maçã com maçã)</h2>
-            <p class="section-sub">Durável estrito (fsync a cada commit) separado de modo Async / WAL-buffered.</p>
+            <h2>Escritas e durabilidade</h2>
           </div>
         </div>
 
@@ -274,7 +268,6 @@
           <span class="kicker">06</span>
           <div>
             <h2>Guia rápido, ressalvas e metodologia</h2>
-            <p class="section-sub">Síntese prática para decisão e parâmetros exatos do ambiente de teste.</p>
           </div>
         </div>
 
@@ -562,7 +555,7 @@
 
   <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
 
-  <script src="data.js?v=3.1"></script>
-  <script src="app.js?v=3.1"></script>
+  <script src="data.js?v=3.2"></script>
+  <script src="app.js?v=3.2"></script>
 </body>
 </html>

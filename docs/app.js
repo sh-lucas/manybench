@@ -116,9 +116,25 @@
     ) || null;
   }
 
+  const SHORT_STACK = {
+    "rust-poem": "Rust",
+    "go-stdlib": "Go",
+    "go-gin": "Go Gin",
+    "node-express": "Express",
+    "node-nestjs": "NestJS",
+    "java-spring": "Java",
+    "node-express-mongo": "Express",
+  };
+  const SHORT_DB = {
+    sqlite: "SQLite",
+    postgres: "PG",
+    mysql: "MySQL",
+    mongodb: "MongoDB",
+  };
+
   function shortConfigName(r) {
-    const st = STACK_MAP[r.stack]?.short || r.stack;
-    const db = DB_MAP[r.db]?.name || r.db;
+    const st = SHORT_STACK[r.stack] || STACK_MAP[r.stack]?.short || r.stack;
+    const db = SHORT_DB[r.db] || DB_MAP[r.db]?.name || r.db;
     const tags = [];
     if (r.arch === "in-process-500m") tags.push("500m");
     else if (r.arch === "k8s-pod") tags.push("2-Pod K8s");
@@ -187,13 +203,12 @@
 
     const padT = 26;
     const padB = 22;
-    const labelW = 216;
-    const barX = 224;
-    const barW = 365;
-    const colRpsX = 656;
-    const colDeltaX = 724;
+    const barX = 228;
+    const barW = 356;
+    const colRpsX = 650;
+    const colDeltaX = 720;
     const colP99X = 796;
-    const colExtraX = 824; // width 132 -> right edge 956
+    const colExtraX = 824; // width 136 -> right edge 960
 
     const max = niceMax(maxVal || Math.max(...dataRows.map((d) => Math.max(0, d.value || 0)), 0.1));
     const scaleX = (v) => barX + (Math.max(0, v || 0) / max) * barW;
@@ -205,7 +220,7 @@
         rowY.push({ y, h: 24, it });
         y += 24;
       } else {
-        const h = it.sub ? 36 : 30;
+        const h = 28;
         rowY.push({ y, h, it });
         y += h;
       }
@@ -267,10 +282,7 @@
         extraSvg = `<text class="svg-sublabel" x="${width}" y="${(cy + 3.5).toFixed(1)}" text-anchor="end" style="fill:var(--text-muted)">${esc(it.col4)}</text>`;
       }
 
-      const labelSvg = it.sub
-        ? `<text class="svg-label" x="0" y="${(cy - 2).toFixed(1)}">${esc(it.label)}</text>
-           <text class="svg-sublabel" x="0" y="${(cy + 11).toFixed(1)}">${esc(it.sub)}</text>`
-        : `<text class="svg-label" x="0" y="${(cy + 4).toFixed(1)}">${esc(it.label)}</text>`;
+      const labelSvg = `<text class="svg-label" x="0" y="${(cy + 4).toFixed(1)}">${esc(it.label)}</text>`;
 
       body += `<g class="svg-row-hover" data-tt="${key}">
         <rect class="row-hit" x="0" y="${ry}" width="${width}" height="${h}" rx="3" />
@@ -465,7 +477,7 @@
   function buildHorizontalDualAxisSVG({ items, m1Label, m1Fmt, m2Label = null, m2Fmt = null, width = 960, rowHeight = 28 }) {
     if (!items.length) return { svg: `<p class="muted">Sem dados para esse filtro.</p>`, tooltips: {} };
     const has2 = Boolean(m2Label && items.some((it) => it.v2 != null && !Number.isNaN(it.v2)));
-    const padL = 245;
+    const padL = 210;
     const padR = 92;
     const padT = has2 ? 40 : 14;
     const padB = 26;
@@ -794,8 +806,6 @@
       const color = colorBy === "arch"
         ? (TOPO_MAP[r.arch]?.color || "#4f83cc")
         : (DB_MAP[r.db]?.color || "#4f83cc");
-      const topoShort = TOPO_MAP[r.arch]?.short || r.arch;
-      const modeTag = r.db_mode !== "durable" ? ` · ${r.db_mode}` : "";
       const bd = r.breakdown || {};
       const extraTt = [
         ...(bd.read_small ? [["read_small p50", fmtMs(bd.read_small.latency_ms_p50)]] : []),
@@ -805,7 +815,6 @@
       ];
       return {
         label: shortConfigName(r),
-        sub: `${topoShort}${modeTag} · RAM ${fmtNum(r.api_mem_anon_mb, 0)} MB${r.db_mem_cur_mb > 0 ? " + " + fmtNum(r.db_mem_cur_mb, 0) + " MB DB" : ""}`,
         value: r.rps,
         color,
         deltaText: fmtMs(r.p50_ms),
@@ -818,7 +827,7 @@
 
     const { svg, tooltips } = buildTabularBarSVG({
       items,
-      colHeaders: ["Configuração", "RPS", "p50", "p99", "CPU (API azul · DB âmbar)"],
+      colHeaders: ["Configuração", "RPS", "p50", "p99", "CPU (API · DB)"],
     });
     const frame = document.getElementById("chart-mixed-overview");
     frame.innerHTML = svg;
@@ -860,15 +869,15 @@
       return { text: fmtPct(d), cls: d > 4 ? "pos" : d < -4 ? "neg" : "" };
     };
 
-    const items = [{ type: "divider", label: "EMBARCADO NO PROCESSO (SEM REDE)" }];
+    const items = [{ type: "divider", label: "EMBARCADO" }];
     [
-      [rSq500, "SQLite 500m", "0,5 vCPU · WAL NORMAL", TOPO_MAP["in-process-500m"].color],
-      [rSq1k, "SQLite 1000m", "1,0 vCPU · WAL NORMAL", TOPO_MAP["in-process-1000m"].color],
-    ].forEach(([r, label, sub, color]) => {
+      [rSq500, "SQLite 500m", TOPO_MAP["in-process-500m"].color],
+      [rSq1k, "SQLite 1000m", TOPO_MAP["in-process-1000m"].color],
+    ].forEach(([r, label, color]) => {
       if (!r) return;
       const d = deltaOf(r);
       items.push({
-        label, sub, value: r.rps, color,
+        label, value: r.rps, color,
         deltaText: d.text, deltaCls: d.cls,
         col3: fmtMs(r.p99_ms),
         cpuBar: { api: r.api_cores, db: r.db_cores },
@@ -876,16 +885,16 @@
       });
     });
 
-    items.push({ type: "divider", label: `${DB_MAP[db].name.toUpperCase()} — SIDECAR VS 2 PODS EM REDE` });
+    items.push({ type: "divider", label: DB_MAP[db].name.toUpperCase() });
     [
-      [rSide, `${dbLabel} Sidecar 1000m`, "127.0.0.1 · 1,0 vCPU compartilhado", TOPO_MAP["sidecar-1000m"].color],
-      [rPod, `${dbLabel} 2-Pod K8s`, "Service intra-cluster · 500m + 500m", TOPO_MAP["k8s-pod"].color],
-      [rGke, `${dbLabel} 2-Pod GKE-sim`, "Service + TLS + 0,6ms RTT · 500m + 500m", TOPO_MAP["k8s-gke-sim"].color],
-    ].forEach(([r, label, sub, color]) => {
+      [rSide, `${dbLabel} Sidecar 1000m`, TOPO_MAP["sidecar-1000m"].color],
+      [rPod, `${dbLabel} 2-Pod K8s`, TOPO_MAP["k8s-pod"].color],
+      [rGke, `${dbLabel} 2-Pod GKE-sim`, TOPO_MAP["k8s-gke-sim"].color],
+    ].forEach(([r, label, color]) => {
       if (!r) return;
       const d = deltaOf(r);
       items.push({
-        label, sub, value: r.rps, color,
+        label, value: r.rps, color,
         deltaText: d.text, deltaCls: d.cls,
         col3: fmtMs(r.p99_ms),
         cpuBar: { api: r.api_cores, db: r.db_cores },
@@ -895,7 +904,7 @@
 
     const { svg, tooltips } = buildTabularBarSVG({
       items,
-      colHeaders: ["Arquitetura", "RPS", "vs Sidecar", "p99", "CPU (API azul · DB âmbar)"],
+      colHeaders: ["Arquitetura", "RPS", "Δ", "p99", "CPU (API · DB)"],
     });
     const frame = document.getElementById("chart-arch-ladder");
     frame.innerHTML = svg;
@@ -995,7 +1004,6 @@
       const stMeta = STACK_MAP[r.stack];
       return {
         label: stMeta?.name || r.stack,
-        sub: stMeta?.runtime || "",
         value: r.rps,
         color: stMeta?.color || "#4f83cc",
         deltaText: i === 0 ? "líder" : fmtPct(d),
@@ -1008,7 +1016,7 @@
 
     const { svg, tooltips } = buildTabularBarSVG({
       items,
-      colHeaders: ["Stack", "RPS", "vs Líder", "p99", "RAM API anon"],
+      colHeaders: ["Stack", "RPS", "Δ", "p99", "RAM API"],
     });
     const frame = document.getElementById("chart-lang-rank");
     frame.innerHTML = svg;
@@ -1105,16 +1113,16 @@
     };
 
     const rows = [
-      { type: "divider", label: "OLTP SIMPLES (LEITURA PK, ESCRITA E TRANSAÇÃO)" },
+      { type: "divider", label: "OLTP SIMPLES" },
       ...oltp.map(buildRow).filter(Boolean),
-      { type: "divider", label: "CARGA MISTA & SQL ANALÍTICO (FTS, JOINS, WINDOW, CSV)" },
+      { type: "divider", label: "MISTO & ANALÍTICO" },
       ...analytical.map(buildRow).filter(Boolean),
     ];
 
     const { svg, tooltips } = buildDivergingH2HSVG({
       rows,
-      leftName: "MySQL 8.4",
-      rightName: "PostgreSQL 17",
+      leftName: "MySQL",
+      rightName: "PostgreSQL",
       leftColor: DB_MAP.mysql.color,
       rightColor: DB_MAP.postgres.color,
     });
@@ -1148,7 +1156,6 @@
       const d = leader > 0 && i > 0 && r.rps > 0 ? ((r.rps - leader) / leader) * 100 : null;
       return {
         label: dbMeta.name,
-        sub: r.db === "sqlite" ? "Embarcado · WAL NORMAL" : r.db === "mongodb" ? "Replica Set ACID" : "Sidecar 1000m · durável",
         value: r.rps,
         valueDisplay: r.success_reqs === 0 ? `0 (${r.error_reqs} err)` : fmtRps(r.rps),
         isError: r.success_reqs === 0,
@@ -1156,14 +1163,14 @@
         deltaText: i === 0 ? "líder" : r.success_reqs === 0 ? "falha" : fmtPct(d),
         deltaCls: i === 0 ? "pos" : r.success_reqs === 0 ? "neg" : "",
         col3: r.success_reqs === 0 ? "timeout" : fmtMs(r.p99_ms),
-        col4: r.db === "sqlite" ? "0 MB DB" : `${fmtNum(r.db_mem_cur_mb, 0)} MB DB`,
+        col4: r.db === "sqlite" ? "0 MB" : `${fmtNum(r.db_mem_cur_mb, 0)} MB`,
         ttHtml: runTooltipHtml(r),
       };
     });
 
     const { svg, tooltips } = buildTabularBarSVG({
       items,
-      colHeaders: ["Banco", "RPS", "vs Líder", "p99", "RAM do Banco"],
+      colHeaders: ["Banco", "RPS", "Δ", "p99", "RAM DB"],
     });
     const frame = document.getElementById("chart-db-all");
     frame.innerHTML = svg;
@@ -1181,28 +1188,28 @@
     const sc = st.durScenario;
 
     const strictList = [
-      [getRun(stack, "sqlite", "in-process-1000m", sc, "full"), "SQLite FULL (sem batch)", "fsync a cada commit · escritor único"],
-      [getRun(stack, "sqlite", "in-process-1000m", sc, "batch-full"), "SQLite Batch-FULL", "fsync por lote SAVEPOINT (group commit)"],
-      [getRun(stack, "postgres", "sidecar-1000m", sc, "durable"), "PostgreSQL 17 (on)", "synchronous_commit=on"],
-      [getRun(stack, "mysql", "sidecar-1000m", sc, "durable"), "MySQL 8.4 (flush=1)", "innodb_flush_log_at_trx_commit=1"],
+      [getRun(stack, "sqlite", "in-process-1000m", sc, "full"), "SQLite FULL"],
+      [getRun(stack, "sqlite", "in-process-1000m", sc, "batch-full"), "SQLite Batch-FULL"],
+      [getRun(stack, "postgres", "sidecar-1000m", sc, "durable"), "PostgreSQL (on)"],
+      [getRun(stack, "mysql", "sidecar-1000m", sc, "durable"), "MySQL (flush=1)"],
     ].filter(([r]) => Boolean(r));
 
     const asyncList = [
-      [getRun(stack, "sqlite", "in-process-1000m", sc, "durable"), "SQLite NORMAL", "padrão WAL · sem fsync por commit"],
-      [getRun(stack, "sqlite", "in-process-1000m", sc, "batch"), "SQLite Batch (NORMAL)", "NORMAL + agrupamento SAVEPOINT"],
-      [getRun(stack, "postgres", "sidecar-1000m", sc, "async"), "PostgreSQL 17 (off)", "synchronous_commit=off"],
-      [getRun(stack, "mysql", "sidecar-1000m", sc, "async"), "MySQL 8.4 (flush=2)", "innodb_flush_log_at_trx_commit=2"],
+      [getRun(stack, "sqlite", "in-process-1000m", sc, "durable"), "SQLite NORMAL"],
+      [getRun(stack, "sqlite", "in-process-1000m", sc, "batch"), "SQLite Batch"],
+      [getRun(stack, "postgres", "sidecar-1000m", sc, "async"), "PostgreSQL (off)"],
+      [getRun(stack, "mysql", "sidecar-1000m", sc, "async"), "MySQL (flush=2)"],
     ].filter(([r]) => Boolean(r));
 
     const pgStrict = getRun(stack, "postgres", "sidecar-1000m", sc, "durable")?.rps || 0;
     const pgAsync = getRun(stack, "postgres", "sidecar-1000m", sc, "async")?.rps || 0;
 
-    const toRow = ([r, label, sub], base) => {
+    const toRow = ([r, label], base) => {
       const isBase = base > 0 && Math.abs(r.rps - base) < 0.01 && r.db === "postgres";
       const d = !isBase && base > 0 ? ((r.rps - base) / base) * 100 : null;
       return {
-        label, sub, value: r.rps, color: DB_MAP[r.db].color,
-        deltaText: isBase ? "base PG" : fmtPct(d),
+        label, value: r.rps, color: DB_MAP[r.db].color,
+        deltaText: isBase ? "base" : fmtPct(d),
         deltaCls: d != null && d > 5 ? "pos" : d != null && d < -5 ? "neg" : "",
         col3: fmtMs(r.p99_ms),
         cpuBar: { api: r.api_cores, db: r.db_cores },
@@ -1211,15 +1218,15 @@
     };
 
     const items = [
-      { type: "divider", label: "DURÁVEL ESTRITO (FSYNC POR COMMIT)" },
+      { type: "divider", label: "ESTRITO (FSYNC)" },
       ...strictList.map((e) => toRow(e, pgStrict)),
-      { type: "divider", label: "ASYNC / WAL-BUFFERED (SEM FSYNC POR COMMIT)" },
+      { type: "divider", label: "ASYNC / WAL" },
       ...asyncList.map((e) => toRow(e, pgAsync)),
     ];
 
     const { svg, tooltips } = buildTabularBarSVG({
       items,
-      colHeaders: ["Banco e modo", "RPS", "vs PG", "p99", "CPU (API · DB)"],
+      colHeaders: ["Modo", "RPS", "vs PG", "p99", "CPU (API · DB)"],
     });
     const frame = document.getElementById("chart-durability");
     frame.innerHTML = svg;
