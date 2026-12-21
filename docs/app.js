@@ -283,7 +283,7 @@
       </g>`;
     });
 
-    const svg = `<svg viewBox="0 0 ${width} ${height}" role="img">
+    const svg = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img">
       ${grid}${head}${body}
       <line class="svg-axis-line" x1="${barX}" y1="${padT}" x2="${barX}" y2="${y}" />
       ${ticks}
@@ -399,7 +399,7 @@
       </g>`;
     });
 
-    const svg = `<svg viewBox="0 0 ${width} ${height}" role="img">
+    const svg = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img">
       ${grid}${head}${body}${ticks}
     </svg>`;
     return { svg, tooltips };
@@ -455,7 +455,7 @@
       </g>`;
     });
 
-    const svg = `<svg viewBox="0 0 ${width} ${height}" role="img">${body}</svg>`;
+    const svg = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img">${body}</svg>`;
     return { svg, tooltips };
   }
 
@@ -525,7 +525,7 @@
       </g>`;
     }
 
-    const svg = `<svg viewBox="0 0 ${width} ${height}" role="img">
+    const svg = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img">
       ${grid}
       <line class="svg-axis-line" x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" />
       <line class="svg-axis-line" x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" />
@@ -590,7 +590,7 @@
       </g>`;
     });
 
-    const svg = `<svg viewBox="0 0 ${width} ${height}" role="img">
+    const svg = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img">
       ${grid}
       <line class="svg-axis-line" x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" />
       <line class="svg-axis-line" x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" />
@@ -632,14 +632,6 @@
     document.getElementById("stat-strip").innerHTML = stats
       .map(([l, v, s]) => `<div class="stat-cell"><div class="stat-label">${esc(l)}</div><div class="stat-val">${esc(v)}</div><div class="stat-sub">${esc(s)}</div></div>`)
       .join("");
-
-    const takeaways = [
-      `<strong>Arquitetura pesa mais que linguagem:</strong> sair de SQLite embarcado para Postgres sidecar e depois 2 Pods GKE muda o throughput em <strong>2–5×</strong>. Até SQLite em <code>500m</code> (Express, 166 RPS) superou todos os Postgres 2-Pod no <code>mixed_workload</code> (105–130 RPS).`,
-      `<strong>MySQL 8.4 vs PostgreSQL 17 virou dois mundos distintos:</strong> corrigido o gargalo de binlog/TLS, MySQL venceu PG em OLTP simples (<code>crud_read</code> +15–18%, <code>tx_orders</code> em 2-Pod +18–31%), mas Postgres abre <strong>1,8–4,4×</strong> em FTS, window functions, analytics, CSV e <code>mixed_workload</code>.`,
-      `<strong>SQLite tem um teto claro e uma virada clara:</strong> I/O externo na transação (<code>io_in_tx</code>) trava em ~35 RPS em qualquer modo; em contrapartida, <code>Batch-FULL</code> (SAVEPOINT) entrega <strong>1.840 RPS</strong> em <code>tx_orders</code> com <code>fsync</code> estrito, batendo PG durável (1.001 RPS).`,
-      `<strong>Go vs Node depende de onde está o gargalo:</strong> em CRUD leve, Go/Rust fazem 1,4–2,5× mais RPS com ~8× menos RAM; em queries pesadas (<code>mixed_workload</code>, <code>top_products</code>) no Postgres, Node Express empata com Go e Rust — e no SQLite vence ambos graças ao driver C (<code>better-sqlite3</code>).`,
-    ];
-    document.getElementById("headline-findings").innerHTML = takeaways.map((t) => `<li>${t}</li>`).join("");
 
     // Methodology (inside collapsible <details>)
     const h = m.host;
@@ -733,6 +725,8 @@
 
   // ---------- Interactive Presentation State ----------
   const st = {
+    mixedScope: "1000m",
+    mixedColor: "db",
     archStack: "rust-poem",
     archDb: "postgres",
     archScenario: "mixed_workload",
@@ -775,7 +769,78 @@
     });
   }
 
-  // ---------- Section 01: Architecture Ladder + Matrix + TLS ----------
+  // ---------- Section 01: Mixed Workload Overview ----------
+  function renderMixedOverview() {
+    const scope = st.mixedScope;
+    const colorBy = st.mixedColor;
+
+    let rows = RUNS.filter((r) => r.scenario === "mixed_workload");
+    if (scope === "1000m") {
+      rows = rows.filter((r) => (r.arch === "in-process-1000m" || r.arch === "sidecar-1000m") && r.db_mode === "durable");
+    } else if (scope === "topologies") {
+      rows = rows.filter((r) => r.db_mode === "durable");
+    }
+    rows.sort((a, b) => b.rps - a.rps);
+
+    const legendEl = document.getElementById("mixed-legend");
+    if (legendEl) {
+      const legendItems = colorBy === "arch"
+        ? TOPOLOGIES.map((t) => `<span class="legend-item"><span class="swatch" style="background:${t.color}"></span>${esc(t.short)}</span>`)
+        : DBS.map((d) => `<span class="legend-item"><span class="swatch" style="background:${d.color}"></span>${esc(d.name)}</span>`);
+      legendEl.innerHTML = legendItems.join("");
+    }
+
+    const items = rows.map((r) => {
+      const color = colorBy === "arch"
+        ? (TOPO_MAP[r.arch]?.color || "#4f83cc")
+        : (DB_MAP[r.db]?.color || "#4f83cc");
+      const topoShort = TOPO_MAP[r.arch]?.short || r.arch;
+      const modeTag = r.db_mode !== "durable" ? ` · ${r.db_mode}` : "";
+      const bd = r.breakdown || {};
+      const extraTt = [
+        ...(bd.read_small ? [["read_small p50", fmtMs(bd.read_small.latency_ms_p50)]] : []),
+        ...(bd.read_complex ? [["read_complex p50", fmtMs(bd.read_complex.latency_ms_p50)]] : []),
+        ...(bd.write ? [["write p50", fmtMs(bd.write.latency_ms_p50)]] : []),
+        ...(bd.update ? [["update p50", fmtMs(bd.update.latency_ms_p50)]] : []),
+      ];
+      return {
+        label: shortConfigName(r),
+        sub: `${topoShort}${modeTag} · RAM ${fmtNum(r.api_mem_anon_mb, 0)} MB${r.db_mem_cur_mb > 0 ? " + " + fmtNum(r.db_mem_cur_mb, 0) + " MB DB" : ""}`,
+        value: r.rps,
+        color,
+        deltaText: fmtMs(r.p50_ms),
+        deltaCls: "",
+        col3: fmtMs(r.p99_ms),
+        cpuBar: { api: r.api_cores, db: r.db_cores },
+        ttHtml: runTooltipHtml(r, extraTt),
+      };
+    });
+
+    const { svg, tooltips } = buildTabularBarSVG({
+      items,
+      colHeaders: ["Configuração", "RPS", "p50", "p99", "CPU (API azul · DB âmbar)"],
+    });
+    const frame = document.getElementById("chart-mixed-overview");
+    frame.innerHTML = svg;
+    bindTooltips(frame.querySelector("svg"), tooltips);
+
+    const top = rows[0];
+    const topPg = rows.find((r) => r.db === "postgres" && r.arch === "sidecar-1000m");
+    const topMy = rows.find((r) => r.db === "mysql" && r.arch === "sidecar-1000m");
+    const mongo = rows.find((r) => r.db === "mongodb");
+    const cap = document.getElementById("mixed-caption");
+    if (cap && top) {
+      const parts = [
+        `<strong>Líder:</strong> ${shortConfigName(top)} com <strong>${fmtRps(top.rps)} RPS</strong> (p50 ${fmtMs(top.p50_ms)}, p99 ${fmtMs(top.p99_ms)}).`,
+      ];
+      if (topPg) parts.push(`Melhor PostgreSQL 17: <strong>${fmtRps(topPg.rps)} RPS</strong> (p99 ${fmtMs(topPg.p99_ms)}).`);
+      if (topMy) parts.push(`Melhor MySQL 8.4: <strong>${fmtRps(topMy.rps)} RPS</strong> (p99 ${fmtMs(topMy.p99_ms)}).`);
+      if (mongo) parts.push(`MongoDB 8 RS ACID: <strong>${fmtRps(mongo.rps)} RPS</strong>.`);
+      cap.innerHTML = parts.join(" ");
+    }
+  }
+
+  // ---------- Section 02: Architecture Ladder + Matrix + TLS ----------
   function renderArchSection() {
     const stack = st.archStack;
     const db = st.archDb;
@@ -1440,23 +1505,45 @@
     return { activate, getActive: () => currentTab };
   }
 
-  function printPresentation(tabs) {
-    hideTooltip();
-    const prevTab = tabs.getActive();
-    const details = document.getElementById("method-details");
-    const wasOpen = details.open;
-    details.open = true;
-    if (prevTab !== "apresentacao") tabs.activate("apresentacao");
-    window.addEventListener("afterprint", () => {
-      details.open = wasOpen;
-      if (prevTab !== "apresentacao") tabs.activate(prevTab);
-    }, { once: true });
-    requestAnimationFrame(() => requestAnimationFrame(() => window.print()));
+  function setupPrint(tabs) {
+    let saved = null;
+    const prepareForPrint = () => {
+      if (saved) return;
+      hideTooltip();
+      const details = document.getElementById("method-details");
+      saved = {
+        prevTab: tabs.getActive(),
+        wasOpen: Boolean(details && details.open),
+      };
+      if (details) details.open = true;
+      if (saved.prevTab !== "apresentacao") tabs.activate("apresentacao");
+      // Force synchronous layout so Firefox/Zen snapshots the expanded presentation before printing.
+      void document.body.offsetHeight;
+    };
+    const restoreAfterPrint = () => {
+      if (!saved) return;
+      const details = document.getElementById("method-details");
+      if (details) details.open = saved.wasOpen;
+      if (saved.prevTab !== "apresentacao") tabs.activate(saved.prevTab);
+      saved = null;
+    };
+    window.addEventListener("beforeprint", prepareForPrint);
+    window.addEventListener("afterprint", restoreAfterPrint);
+    return () => {
+      prepareForPrint();
+      window.print();
+    };
   }
 
   function init() {
     const tabs = initTabs();
+    const triggerPrint = setupPrint(tabs);
     renderStatic();
+
+    // 01. Mixed workload overview
+    bindSeg("mixed-scope", (v) => { st.mixedScope = v; renderMixedOverview(); });
+    bindSeg("mixed-color", (v) => { st.mixedColor = v; renderMixedOverview(); });
+    renderMixedOverview();
 
     // Scenario pills with quiet visual grouping
     const allPills = [
@@ -1528,7 +1615,7 @@
     document.getElementById("btn-download-data").addEventListener("click", () =>
       downloadBlob(JSON.stringify(DATA, null, 2), "manybench-v3.json", "application/json;charset=utf-8")
     );
-    document.getElementById("btn-download-presentation").addEventListener("click", () => printPresentation(tabs));
+    document.getElementById("btn-download-presentation").addEventListener("click", triggerPrint);
   }
 
   document.addEventListener("DOMContentLoaded", init);

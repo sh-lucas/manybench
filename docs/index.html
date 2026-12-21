@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=3.1" />
 </head>
 <body>
   <header class="site-header">
@@ -39,24 +39,54 @@
     <!-- ==================== APRESENTAÇÃO ==================== -->
     <section id="panel-apresentacao" class="tab-panel active" role="tabpanel" aria-labelledby="tab-apresentacao">
       <nav class="anchor-nav" aria-label="Seções da apresentação">
-        <a href="#sec-resumo">Resumo</a>
-        <a href="#sec-arquiteturas">01 Arquiteturas</a>
-        <a href="#sec-linguagens">02 Linguagens</a>
-        <a href="#sec-bancos">03 Bancos</a>
-        <a href="#sec-durabilidade">04 Durabilidade</a>
-        <a href="#sec-metodologia">05 Guia &amp; Metodologia</a>
+        <a href="#sec-mixed">01 Carga mista</a>
+        <a href="#sec-arquiteturas">02 Arquiteturas</a>
+        <a href="#sec-linguagens">03 Linguagens</a>
+        <a href="#sec-bancos">04 Bancos</a>
+        <a href="#sec-durabilidade">05 Durabilidade</a>
+        <a href="#sec-metodologia">06 Guia &amp; Metodologia</a>
       </nav>
 
-      <!-- RESUMO -->
+      <!-- KPIs -->
       <section id="sec-resumo" class="section section-compact">
         <div class="stat-strip" id="stat-strip"></div>
-        <ul class="takeaways" id="headline-findings"></ul>
       </section>
 
-      <!-- 01. ARQUITETURAS -->
-      <section id="sec-arquiteturas" class="section">
+      <!-- 01. CARGA MISTA -->
+      <section id="sec-mixed" class="section">
         <div class="section-head">
           <span class="kicker">01</span>
+          <div>
+            <h2>Carga mista (70% leitura · 20% escrita · 10% update)</h2>
+            <p class="section-sub">Simulação geral de produção (30s, concorrência 32) em banco limpo de 65.050 linhas misturando leituras pontuais, consultas complexas, inserções/pedidos e atualizações.</p>
+          </div>
+        </div>
+
+        <div class="chart-block">
+          <div class="chart-head">
+            <h3>Ranking geral — mixed_workload</h3>
+            <div class="controls">
+              <div class="seg" id="mixed-scope">
+                <button type="button" class="seg-btn active" data-val="1000m">1000m padrão (18)</button>
+                <button type="button" class="seg-btn" data-val="topologies">Topologias (31)</button>
+                <button type="button" class="seg-btn" data-val="all">Todas (45)</button>
+              </div>
+              <div class="seg" id="mixed-color">
+                <button type="button" class="seg-btn active" data-val="db">Cor: Banco</button>
+                <button type="button" class="seg-btn" data-val="arch">Topologia</button>
+              </div>
+            </div>
+          </div>
+          <div class="legend mb-10" id="mixed-legend"></div>
+          <div class="chart-frame" id="chart-mixed-overview"></div>
+          <p class="chart-caption" id="mixed-caption"></p>
+        </div>
+      </section>
+
+      <!-- 02. ARQUITETURAS -->
+      <section id="sec-arquiteturas" class="section">
+        <div class="section-head">
+          <span class="kicker">02</span>
           <div>
             <h2>Arquiteturas: embarcado vs sidecar vs rede</h2>
             <p class="section-sub">Como o desempenho muda ao sair do SQLite no mesmo processo para um banco sidecar (127.0.0.1) e para 2 Pods separados na rede K8s (500m + 500m).</p>
@@ -117,10 +147,10 @@
         </div>
       </section>
 
-      <!-- 02. LINGUAGENS / STACKS -->
+      <!-- 03. LINGUAGENS / STACKS -->
       <section id="sec-linguagens" class="section">
         <div class="section-head">
-          <span class="kicker">02</span>
+          <span class="kicker">03</span>
           <div>
             <h2>Linguagens e frameworks</h2>
             <p class="section-sub">Comparação controlada mantendo o mesmo banco e topologia fixos.</p>
@@ -168,10 +198,10 @@
         </div>
       </section>
 
-      <!-- 03. BANCOS -->
+      <!-- 04. BANCOS -->
       <section id="sec-bancos" class="section">
         <div class="section-head">
-          <span class="kicker">03</span>
+          <span class="kicker">04</span>
           <div>
             <h2>Bancos de dados</h2>
             <p class="section-sub">PostgreSQL 17 vs MySQL 8.4 (OLTP simples vs SQL analítico) e panorama dos 4 bancos na mesma linguagem.</p>
@@ -212,10 +242,10 @@
         </div>
       </section>
 
-      <!-- 04. DURABILIDADE -->
+      <!-- 05. DURABILIDADE -->
       <section id="sec-durabilidade" class="section">
         <div class="section-head">
-          <span class="kicker">04</span>
+          <span class="kicker">05</span>
           <div>
             <h2>Escritas e durabilidade (maçã com maçã)</h2>
             <p class="section-sub">Durável estrito (fsync a cada commit) separado de modo Async / WAL-buffered.</p>
@@ -238,10 +268,10 @@
         </div>
       </section>
 
-      <!-- 05. GUIA, RESSALVAS & METODOLOGIA -->
+      <!-- 06. GUIA, RESSALVAS & METODOLOGIA -->
       <section id="sec-metodologia" class="section">
         <div class="section-head">
-          <span class="kicker">05</span>
+          <span class="kicker">06</span>
           <div>
             <h2>Guia rápido, ressalvas e metodologia</h2>
             <p class="section-sub">Síntese prática para decisão e parâmetros exatos do ambiente de teste.</p>
@@ -532,7 +562,7 @@
 
   <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
 
-  <script src="data.js"></script>
-  <script src="app.js"></script>
+  <script src="data.js?v=3.1"></script>
+  <script src="app.js?v=3.1"></script>
 </body>
 </html>
