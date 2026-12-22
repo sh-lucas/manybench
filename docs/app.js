@@ -16,6 +16,9 @@
   const DB_MAP = Object.fromEntries(DBS.map((d) => [d.id, d]));
   const STACK_MAP = Object.fromEntries(STACKS.map((s) => [s.id, s]));
 
+  // Each number is a single 12-30s run; below this gap we do not call a winner.
+  const TIE_PCT = 20;
+
   const METRIC_META = {
     rps: { label: "RPS", fmt: (v) => fmtRps(v) },
     p50_ms: { label: "p50 (ms)", fmt: (v) => fmtMs(v) },
@@ -116,6 +119,22 @@
     ) || null;
   }
 
+  // Commit durability only matters where the scenario writes. Reads were measured once
+  // per config (in the default mode), so they are shared by both tiers.
+  const WRITE_SCENARIOS = new Set(["mixed_workload", "crud_write", "tx_orders", "io_in_tx", "image_upload"]);
+  // "typical" is how each DB is normally deployed: SQLite WAL + NORMAL, PG/MySQL/Mongo with their
+  // durable defaults (db_mode "durable"). "strict"/"async" compare equal durability instead.
+  const TIER_LABEL = { typical: "no uso típico", strict: "com fsync por commit", async: "sem fsync por commit" };
+  const inTier = (r, tier) => (tier === "typical" ? r.db_mode === "durable" : r.durability_tier === tier);
+
+  /** Best run of a config within one durability tier; null when that tier was not measured. */
+  function getTierRun(stack, db, arch, scenario, tier) {
+    if (!WRITE_SCENARIOS.has(scenario)) return getRun(stack, db, arch, scenario);
+    return RUNS.filter(
+      (r) => r.stack === stack && r.db === db && r.arch === arch && r.scenario === scenario && inTier(r, tier) && r.db_mode !== "tls"
+    ).sort((a, b) => b.rps - a.rps)[0] || null;
+  }
+
   const SHORT_STACK = {
     "rust-poem-rusqlite": "Rust (rusqlite)",
     "go-stdlib-cgo": "Go (CGO)",
@@ -146,6 +165,7 @@
     if (r.db_mode === "batch") tags.push("batch");
     if (r.db_mode === "batch-full") tags.push("batch-FULL");
     if (r.db_mode === "tls") tags.push("TLS");
+    if (r.db === "sqlite" && r.db_mode === "durable" && WRITE_SCENARIOS.has(r.scenario)) tags.push("NORMAL");
     return `${st} · ${db}${tags.length ? " (" + tags.join(", ") + ")" : ""}`;
   }
 
@@ -386,7 +406,7 @@
         const ratio = r.bVal / r.aVal;
         const logR = Math.log2(ratio);
         const absPct = Math.abs((Math.max(r.aVal, r.bVal) / Math.min(r.aVal, r.bVal) - 1) * 100);
-        const tie = absPct < 5;
+        const tie = absPct < TIE_PCT;
         const bw = Math.max(2, (Math.abs(logR) / scaleCap) * halfW);
         const multText = Math.max(ratio, 1 / ratio) >= 1.5
           ? `${fmtNum(Math.max(ratio, 1 / ratio), 1)}×`
@@ -624,7 +644,7 @@
       `<span>ManyBench ${esc(m.version)} · ${m.total_configs} configs · ${m.total_runs} execuções · ARM64 K3s</span><span>Gerado em ${esc(m.generated_at.slice(0, 10))}</span>`;
 
     // Dynamically derived headline KPIs
-    const topMixed = [...RUNS.filter((r) => r.scenario === "mixed_workload")].sort((a, b) => b.rps - a.rps)[0];
+    const topMixed = [...RUNS.filter((r) => r.scenario === "mixed_workload" && inTier(r, "typical"))].sort((a, b) => b.rps - a.rps)[0];
     const rustPgSidecarMixed = getRun("rust-poem", "postgres", "sidecar-1000m", "mixed_workload");
     const rustPgGkeMixed = getRun("rust-poem", "postgres", "k8s-gke-sim", "mixed_workload");
     const gkeDrop = rustPgSidecarMixed && rustPgGkeMixed ? ((rustPgGkeMixed.rps - rustPgSidecarMixed.rps) / rustPgSidecarMixed.rps) * 100 : 0;
@@ -640,7 +660,7 @@
     const stats = [
       ["#1 Carga mista (75/15/10)", `${fmtRps(topMixed.rps)} RPS`, `${shortConfigName(topMixed)} · p99 ${fmtMs(topMixed.p99_ms)}`],
       ["Sidecar → 2-Pod GKE (PG)", fmtPct(gkeDrop), `${fmtRps(rustPgSidecarMixed.rps)} → ${fmtRps(rustPgGkeMixed.rps)} RPS no mixed (500m+500m + TLS)`],
-      ["MySQL vs PG (OLTP / Misto)", `+${fmtNum(myLeadRead, 0)}% / ${fmtNum(pgLeadMixed, 1)}×`, `MySQL vence crud_read · PG vence mixed e analíticas`],
+      ["PG vs MySQL (Misto)", `${fmtNum(pgLeadMixed, 1)}×`, `PG vence mixed e analíticas · crud_read: ${Math.abs(myLeadRead) < TIE_PCT ? "empate" : "MySQL à frente"} (MySQL ${fmtPct(myLeadRead)})`],
       ["Menor RAM da API (anon)", `${fmtNum(minRamRun.api_mem_anon_mb, 1)} MB`, `Rust 3–4 MB · Go ~8 MB · Express ~45–75 MB · Java ~449 MB`],
     ];
     document.getElementById("stat-strip").innerHTML = stats
@@ -739,10 +759,12 @@
 
   // ---------- Interactive Presentation State ----------
   const st = {
+    mixedTier: "typical",
     mixedScope: "1000m",
     mixedColor: "db",
     archStack: "rust-poem",
     archDb: "postgres",
+    archTier: "typical",
     archScenario: "mixed_workload",
     langEnv: "sqlite|in-process-1000m",
     langScenario: "mixed_workload",
@@ -750,6 +772,7 @@
     pairEnv: "sqlite|in-process-1000m",
     dbH2h: "rust-poem|sidecar-1000m",
     dbAllStack: "rust-poem",
+    dbAllTier: "typical",
     dbAllScenario: "mixed_workload",
     durStack: "rust-poem-rusqlite",
     durScenario: "tx_orders",
@@ -788,11 +811,9 @@
     const scope = st.mixedScope;
     const colorBy = st.mixedColor;
 
-    let rows = RUNS.filter((r) => r.scenario === "mixed_workload");
+    let rows = RUNS.filter((r) => r.scenario === "mixed_workload" && inTier(r, st.mixedTier));
     if (scope === "1000m") {
-      rows = rows.filter((r) => (r.arch === "in-process-1000m" || r.arch === "sidecar-1000m") && r.db_mode === "durable");
-    } else if (scope === "topologies") {
-      rows = rows.filter((r) => r.db_mode === "durable");
+      rows = rows.filter((r) => (r.arch === "in-process-1000m" || r.arch === "sidecar-1000m") && r.db_mode !== "tls");
     }
     rows.sort((a, b) => b.rps - a.rps);
 
@@ -842,7 +863,7 @@
     const cap = document.getElementById("mixed-caption");
     if (cap && top) {
       const parts = [
-        `<strong>Líder:</strong> ${shortConfigName(top)} com <strong>${fmtRps(top.rps)} RPS</strong> (p50 ${fmtMs(top.p50_ms)}, p99 ${fmtMs(top.p99_ms)}).`,
+        `<strong>Líder ${TIER_LABEL[st.mixedTier]}:</strong> ${shortConfigName(top)} com <strong>${fmtRps(top.rps)} RPS</strong> (p50 ${fmtMs(top.p50_ms)}, p99 ${fmtMs(top.p99_ms)}).`,
       ];
       if (topPg) parts.push(`Melhor PostgreSQL 17: <strong>${fmtRps(topPg.rps)} RPS</strong> (p99 ${fmtMs(topPg.p99_ms)}).`);
       if (topMy) parts.push(`Melhor MySQL 8.4: <strong>${fmtRps(topMy.rps)} RPS</strong> (p99 ${fmtMs(topMy.p99_ms)}).`);
@@ -861,11 +882,12 @@
     const sqliteStackFor = (s) => (s === "rust-poem" ? "rust-poem-rusqlite" : s === "go-stdlib" ? "go-stdlib-cgo" : s);
     const sqStack = sqliteStackFor(stack);
 
-    const rSq500 = getRun(sqStack, "sqlite", "in-process-500m", sc, "durable");
-    const rSq1k = getRun(sqStack, "sqlite", "in-process-1000m", sc, "durable");
-    const rSide = getRun(stack, db, "sidecar-1000m", sc, "durable");
-    const rPod = getRun(stack, db, "k8s-pod", sc, "durable");
-    const rGke = getRun(stack, db, "k8s-gke-sim", sc, "durable");
+    const tier = st.archTier;
+    const rSq500 = getTierRun(sqStack, "sqlite", "in-process-500m", sc, tier);
+    const rSq1k = getTierRun(sqStack, "sqlite", "in-process-1000m", sc, tier);
+    const rSide = getTierRun(stack, db, "sidecar-1000m", sc, tier);
+    const rPod = getTierRun(stack, db, "k8s-pod", sc, tier);
+    const rGke = getTierRun(stack, db, "k8s-gke-sim", sc, tier);
 
     const baseRps = rSide?.rps || 0;
     const deltaOf = (r) => {
@@ -875,10 +897,11 @@
     };
 
     const sqTag = sqStack === "rust-poem-rusqlite" ? "SQLite C (rusqlite)" : sqStack === "go-stdlib-cgo" ? "SQLite C (CGO)" : "SQLite";
-    const items = [{ type: "divider", label: "EMBARCADO" }];
+    const sqMode = (r) => (r && WRITE_SCENARIOS.has(sc) ? { durable: " NORMAL", full: " FULL", batch: " batch", "batch-full": " batch-FULL" }[r.db_mode] : "");
+    const items = rSq500 || rSq1k ? [{ type: "divider", label: "EMBARCADO" }] : [];
     [
-      [rSq500, `${sqTag} 500m`, TOPO_MAP["in-process-500m"].color],
-      [rSq1k, `${sqTag} 1000m`, TOPO_MAP["in-process-1000m"].color],
+      [rSq500, `${sqTag} 500m${sqMode(rSq500)}`, TOPO_MAP["in-process-500m"].color],
+      [rSq1k, `${sqTag} 1000m${sqMode(rSq1k)}`, TOPO_MAP["in-process-1000m"].color],
     ].forEach(([r, label, color]) => {
       if (!r) return;
       const d = deltaOf(r);
@@ -891,7 +914,7 @@
       });
     });
 
-    items.push({ type: "divider", label: DB_MAP[db].name.toUpperCase() });
+    if (rSide || rPod || rGke) items.push({ type: "divider", label: DB_MAP[db].name.toUpperCase() });
     [
       [rSide, `${dbLabel} Sidecar 1000m`, TOPO_MAP["sidecar-1000m"].color],
       [rPod, `${dbLabel} 2-Pod K8s`, TOPO_MAP["k8s-pod"].color],
@@ -919,6 +942,9 @@
     // Concise empirical caption
     const cap = document.getElementById("arch-ladder-caption");
     const parts = [];
+    const missing = [
+      [rSq500, "SQLite 500m"], [rSq1k, "SQLite 1000m"], [rSide, `${dbLabel} Sidecar`], [rPod, `${dbLabel} 2-Pod K8s`], [rGke, `${dbLabel} 2-Pod GKE`],
+    ].filter(([r]) => !r).map(([, l]) => l);
     if (rSide && rGke) {
       const dropTotal = ((rGke.rps - rSide.rps) / rSide.rps) * 100;
       const dropNet = rPod ? ((rGke.rps - rPod.rps) / rPod.rps) * 100 : null;
@@ -928,8 +954,9 @@
       } else if (dropNet !== null) {
         parts.push(`Entre 2-Pod K8s e GKE-sim (efeito puro de TLS + 0,6ms): <strong>${fmtPct(dropNet)}</strong>.`);
       }
-    } else if (!rPod && !rGke) {
-      parts.push(`<strong>Nota:</strong> 2-Pod em MySQL foi medido em Rust e Go; selecione <strong>PostgreSQL 17</strong> ou troque para Rust/Go para ver a escada completa de rede.`);
+    }
+    if (missing.length) {
+      parts.push(`Não medido${WRITE_SCENARIOS.has(sc) ? " " + TIER_LABEL[tier] : ""}: ${missing.join(", ")}.`);
     }
     if (sc === "io_in_tx" && rSq1k && rSide) {
       parts.push(`Com HTTP 25ms na transação, SQLite trava no escritor único (${fmtRps(rSq1k.rps)} RPS) enquanto ${dbLabel} entrega ${fmtRps(rSide.rps)} RPS.`);
@@ -945,11 +972,11 @@
     const tbody = document.querySelector("#arch-matrix-table tbody");
     tbody.innerHTML = order.map((scId, idx) => {
       const cells = [
-        getRun(sqStack, "sqlite", "in-process-500m", scId, "durable"),
-        getRun(sqStack, "sqlite", "in-process-1000m", scId, "durable"),
-        getRun(stack, db, "sidecar-1000m", scId, "durable"),
-        getRun(stack, db, "k8s-pod", scId, "durable"),
-        getRun(stack, db, "k8s-gke-sim", scId, "durable"),
+        getTierRun(sqStack, "sqlite", "in-process-500m", scId, tier),
+        getTierRun(sqStack, "sqlite", "in-process-1000m", scId, tier),
+        getTierRun(stack, db, "sidecar-1000m", scId, tier),
+        getTierRun(stack, db, "k8s-pod", scId, tier),
+        getTierRun(stack, db, "k8s-gke-sim", scId, tier),
       ];
       const maxRps = Math.max(...cells.map((c) => c?.rps || 0));
       const dGke = cells[2] && cells[4] && cells[2].rps > 0 ? ((cells[4].rps - cells[2].rps) / cells[2].rps) * 100 : null;
@@ -1050,7 +1077,7 @@
       const rb = getRun(stB, db, arch, sc, "durable");
       if (!ra || !rb) return null;
       const ratio = rb.rps > 0 && ra.rps > 0 ? rb.rps / ra.rps : 1;
-      const winStr = Math.abs(ratio - 1) < 0.05
+      const winStr = Math.max(ratio, 1 / ratio) - 1 < TIE_PCT / 100
         ? "Empate técnico"
         : ratio > 1
           ? `${STACK_MAP[stB].short} ${fmtNum(ratio, 2)}×`
@@ -1087,13 +1114,13 @@
 
     let winsA = 0, winsB = 0, ties = 0;
     rows.forEach((r) => {
-      const d = Math.abs(r.bVal / r.aVal - 1);
-      if (d < 0.05) ties++;
+      const d = Math.max(r.bVal / r.aVal, r.aVal / r.bVal) - 1;
+      if (d < TIE_PCT / 100) ties++;
       else if (r.aVal > r.bVal) winsA++;
       else winsB++;
     });
     document.getElementById("lang-pair-caption").innerHTML =
-      `Em <strong>${DB_MAP[db].name} (${TOPO_MAP[arch].short})</strong>: <strong>${STACK_MAP[stA].short}</strong> vence em ${winsA}, <strong>${STACK_MAP[stB].short}</strong> em ${winsB}, empate (&lt;5%) em ${ties}. Escala log₂ simétrica: 2× para cada lado tem o mesmo comprimento visual.`;
+      `Em <strong>${DB_MAP[db].name} (${TOPO_MAP[arch].short})</strong>: <strong>${STACK_MAP[stA].short}</strong> vence em ${winsA}, <strong>${STACK_MAP[stB].short}</strong> em ${winsB}, empate (&lt;${TIE_PCT}%) em ${ties}. Escala log₂ simétrica: 2× para cada lado tem o mesmo comprimento visual.`;
   }
 
   // ---------- Section 03: Databases ----------
@@ -1107,7 +1134,7 @@
       const rPg = getRun(stack, "postgres", arch, sc, "durable");
       if (!rMy || !rPg) return null;
       const ratio = rPg.rps / rMy.rps;
-      const winStr = Math.abs(ratio - 1) < 0.05
+      const winStr = Math.max(ratio, 1 / ratio) - 1 < TIE_PCT / 100
         ? "Empate técnico"
         : ratio > 1 ? `PostgreSQL ${fmtNum(ratio, 2)}×` : `MySQL ${fmtNum(1 / ratio, 2)}×`;
       return {
@@ -1155,12 +1182,12 @@
     const sc = st.dbAllScenario;
 
     const runs = [
-      ...(stack === "rust-poem" ? [getRun("rust-poem-rusqlite", "sqlite", "in-process-1000m", sc, "durable")] : []),
-      ...(stack === "go-stdlib" ? [getRun("go-stdlib-cgo", "sqlite", "in-process-1000m", sc, "durable")] : []),
-      getRun(stack, "sqlite", "in-process-1000m", sc, "durable"),
-      getRun(stack, "postgres", "sidecar-1000m", sc, "durable"),
-      getRun(stack, "mysql", "sidecar-1000m", sc, "durable"),
-      ...(stack === "node-express" ? [getRun("node-express-mongo", "mongodb", "sidecar-1000m", sc, "durable")] : []),
+      ...(stack === "rust-poem" ? [getTierRun("rust-poem-rusqlite", "sqlite", "in-process-1000m", sc, st.dbAllTier)] : []),
+      ...(stack === "go-stdlib" ? [getTierRun("go-stdlib-cgo", "sqlite", "in-process-1000m", sc, st.dbAllTier)] : []),
+      getTierRun(stack, "sqlite", "in-process-1000m", sc, st.dbAllTier),
+      getTierRun(stack, "postgres", "sidecar-1000m", sc, st.dbAllTier),
+      getTierRun(stack, "mysql", "sidecar-1000m", sc, st.dbAllTier),
+      ...(stack === "node-express" ? [getTierRun("node-express-mongo", "mongodb", "sidecar-1000m", sc, st.dbAllTier)] : []),
     ].filter(Boolean).sort((a, b) => b.rps - a.rps);
 
     const leader = runs[0]?.rps || 0;
@@ -1172,6 +1199,9 @@
         label = r.stack === "rust-poem-rusqlite" ? "SQLite (rusqlite C)" : "SQLite (sqlx)";
       } else if (r.db === "sqlite" && stack === "go-stdlib") {
         label = r.stack === "go-stdlib-cgo" ? "SQLite (CGO C)" : "SQLite (modernc)";
+      }
+      if (r.db === "sqlite" && WRITE_SCENARIOS.has(sc)) {
+        label += { durable: " NORMAL", full: " FULL", batch: " batch", "batch-full": " batch-FULL" }[r.db_mode] || "";
       }
       return {
         label,
@@ -1197,7 +1227,7 @@
 
     const top = runs[0];
     document.getElementById("db-all-caption").innerHTML = top
-      ? `Em <strong>${STACK_MAP[stack].short} (1000m) · ${SCENARIO_MAP[sc].short}</strong>: <strong>${DB_MAP[top.db].name}</strong> lidera com ${fmtRps(top.rps)} RPS (p99 ${fmtMs(top.p99_ms)}).${stack === "node-express" && runs.some((r) => r.db === "mongodb" && r.error_reqs > 0) ? ` <span class="warn-line">MongoDB registrou erros neste cenário.</span>` : ""}`
+      ? `Em <strong>${STACK_MAP[stack].short} (1000m) · ${SCENARIO_MAP[sc].short}</strong>${WRITE_SCENARIOS.has(sc) ? ", " + TIER_LABEL[st.dbAllTier] : ""}: <strong>${DB_MAP[top.db].name}</strong> lidera com ${fmtRps(top.rps)} RPS (p99 ${fmtMs(top.p99_ms)}).${WRITE_SCENARIOS.has(sc) && !runs.some((r) => r.db === "sqlite") ? " SQLite não foi medido neste modo com esta stack." : ""}${stack === "node-express" && runs.some((r) => r.db === "mongodb" && r.error_reqs > 0) ? ` <span class="warn-line">MongoDB registrou erros neste cenário.</span>` : ""}`
       : "";
   }
 
@@ -1598,6 +1628,7 @@
     initSideToc();
 
     // 01. Mixed workload overview
+    bindSeg("mixed-tier", (v) => { st.mixedTier = v; renderMixedOverview(); });
     bindSeg("mixed-scope", (v) => { st.mixedScope = v; renderMixedOverview(); });
     bindSeg("mixed-color", (v) => { st.mixedColor = v; renderMixedOverview(); });
     renderMixedOverview();
@@ -1621,6 +1652,7 @@
 
     // 01. Architectures
     bindSeg("arch-stack", (v) => { st.archStack = v; renderArchSection(); });
+    bindSeg("arch-tier", (v) => { st.archTier = v; renderArchSection(); });
     bindSeg("arch-db", (v) => { st.archDb = v; renderArchSection(); });
     makePills("arch-scenarios", allPills, st.archScenario, (id) => { st.archScenario = id; renderArchSection(); });
     renderArchSection();
@@ -1654,6 +1686,7 @@
     bindSeg("db-h2h-stack", (v) => { st.dbH2h = v; renderPgVsMysql(); });
     renderPgVsMysql();
 
+    bindSeg("db-all-tier", (v) => { st.dbAllTier = v; renderAllDbs(); });
     bindSeg("db-all-stack", (v) => { st.dbAllStack = v; renderAllDbs(); });
     makePills("db-all-scenarios", allPills, st.dbAllScenario, (id) => { st.dbAllScenario = id; renderAllDbs(); });
     renderAllDbs();

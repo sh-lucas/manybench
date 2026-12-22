@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=4.0" />
+  <link rel="stylesheet" href="styles.css?v=4.1" />
 </head>
 <body>
   <header class="site-header">
@@ -71,10 +71,14 @@
           <div class="chart-head">
             <h3>Ranking geral — mixed_workload</h3>
             <div class="controls">
+              <div class="seg" id="mixed-tier">
+                <button type="button" class="seg-btn active" data-val="typical">Uso típico</button>
+                <button type="button" class="seg-btn" data-val="strict">Com fsync</button>
+                <button type="button" class="seg-btn" data-val="async">Sem fsync</button>
+              </div>
               <div class="seg" id="mixed-scope">
-                <button type="button" class="seg-btn active" data-val="1000m">1000m padrão (20)</button>
-                <button type="button" class="seg-btn" data-val="topologies">Topologias (35)</button>
-                <button type="button" class="seg-btn" data-val="all">Todas (55)</button>
+                <button type="button" class="seg-btn active" data-val="1000m">1000m</button>
+                <button type="button" class="seg-btn" data-val="all">Todas</button>
               </div>
               <div class="seg" id="mixed-color">
                 <button type="button" class="seg-btn active" data-val="db">Cor: Banco</button>
@@ -110,6 +114,13 @@
                 <button type="button" class="seg-btn active" data-val="postgres">PostgreSQL 17</button>
                 <button type="button" class="seg-btn" data-val="mysql">MySQL 8.4</button>
               </div>
+            </div>
+          </div>
+          <div class="controls mb-10">
+            <div class="seg" id="arch-tier">
+              <button type="button" class="seg-btn active" data-val="typical">Uso típico</button>
+                <button type="button" class="seg-btn" data-val="strict">Com fsync</button>
+              <button type="button" class="seg-btn" data-val="async">Sem fsync</button>
             </div>
           </div>
           <div class="pills" id="arch-scenarios"></div>
@@ -236,6 +247,11 @@
                 <button type="button" class="seg-btn" data-val="go-stdlib">Go (4)</button>
                 <button type="button" class="seg-btn" data-val="node-express">Express (4 DBs)</button>
               </div>
+              <div class="seg" id="db-all-tier">
+                <button type="button" class="seg-btn active" data-val="typical">Uso típico</button>
+                <button type="button" class="seg-btn" data-val="strict">Com fsync</button>
+                <button type="button" class="seg-btn" data-val="async">Sem fsync</button>
+              </div>
             </div>
           </div>
           <div class="pills" id="db-all-scenarios"></div>
@@ -294,7 +310,7 @@
               <tr>
                 <td>Single-node, máximo throughput</td>
                 <td><strong>Rust (rusqlite) ou Go (CGO) + SQLite WAL</strong></td>
-                <td>#1 geral no mixed (960 / 917 RPS em Batch-FULL, p99 170–207ms), 15,4k read, 11,2 CSV; 4–8,5 MB RAM.</td>
+                <td>#1 e #2 no mixed em uso típico (937 / 857 RPS com WAL + NORMAL), 15,4k read, 11,2 CSV; 4–8,5 MB RAM.</td>
               </tr>
               <tr>
                 <td>SaaS equilibrado / analítico / multi-réplica</td>
@@ -304,7 +320,7 @@
               <tr>
                 <td>OLTP puro (leituras PK e TX curtas)</td>
                 <td><strong>MySQL 8.4 ou PostgreSQL 17</strong></td>
-                <td>MySQL venceu PG em crud_read (+16%) e 2-Pod GKE tx_orders (+27–33%), mas perde 2–4× em analíticas/mixed.</td>
+                <td>Empate em crud_read; MySQL à frente em 2-Pod GKE tx_orders (+27–33%), mas perde 2–4× em analíticas/mixed.</td>
               </tr>
               <tr>
                 <td>Time TypeScript / Node</td>
@@ -566,7 +582,7 @@
 
   <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
 
-  <script src="data.js?v=4.0"></script>
-  <script src="app.js?v=4.0"></script>
+  <script src="data.js?v=4.1"></script>
+  <script src="app.js?v=4.1"></script>
 </body>
 </html>

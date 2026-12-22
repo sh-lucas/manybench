@@ -1,6 +1,6 @@
 # ManyBench — Full Benchmark Report (v4: Native C SQLite Drivers, Planner Parity & Realistic Mixed Workload)
 
-**55 configurations · 480 measured scenario runs · ARM64 K3s with cgroup v2 Pod + Container telemetry · Peak VM CPU 91.3% (zero host saturation) · 0 errors across all 469 SQL runs**
+**55 configurations · 480 measured scenario runs · ARM64 K3s with cgroup v2 Pod + Container telemetry · Peak VM CPU 91.3% (2 vCPU node shared with the load generator) · 0 errors across all 469 SQL runs**
 
 This v4 report builds directly on v3's checkpoint, schema, and 2-Pod K8s/GKE parity work to resolve the remaining fairness anomalies and add **native C SQLite driver stacks** for Rust and Go:
 1. Adds **`apps/rust-poem-rusqlite`** (Rust + Poem 3 + `rusqlite 0.44` bundled C SQLite) and **`apps/go-stdlib-cgo`** (Go 1.27 `net/http` + `mattn/go-sqlite3` C driver) compiled with the exact same `-O3` SQLite flags used by `better-sqlite3`, enabling a clean apples-to-apples driver comparison against `sqlx-sqlite` and pure-Go `modernc.org/sqlite`.
@@ -33,6 +33,10 @@ In v3, `node-express` (`better-sqlite3`) beat `rust-poem` (`sqlx-sqlite`) and `g
 
 ## 2. Headline Findings
 
+> **How to read this:** "typical usage" means SQLite WAL + `NORMAL`, and PostgreSQL/MySQL with fsync per commit. On `mixed_workload` that is **937 RPS** (`rust-poem-rusqlite`) vs **633** (`rust-poem` + PostgreSQL) vs **314** (`go-gin` + MySQL). `NORMAL` can lose the last commits on power loss (without corrupting the DB). SQLite `FULL` and `batch` rows below are extra data points, not the recommended reading: `batch` needs group-commit code in the application.
+>
+> `go-gin` + SQLite was measured without the prepared-statement cache that `go-stdlib` had, so that pair does not compare the frameworks. The code is fixed; the cluster numbers predate the fix.
+
 1. **Native C SQLite drivers in Rust and Go take #1 and #2 overall — beating `better-sqlite3` and every networked DB on `mixed_workload` and reads:**
    - **`rust-poem-rusqlite`** (`1000m`, 4.1 MB anon RAM): #1 overall on `mixed_workload` (**960.3 RPS** `batch-full` with `p99 = 169.5 ms`, **955.0** `batch`, **937.4** `NORMAL`), `crud_read` (**15,389.8 RPS**), `fts_search` (**1,367.8 RPS** — edging even PostgreSQL!), `join_report` (**1,336.8 RPS**), `csv_export` (**11.2 RPS**, 2.2× faster than `rust-poem + PG`!), `crud_write` batch (**3,160.6 RPS**), and `tx_orders` batch (**3,099.0 RPS**) / `batch-full` (**2,159.6 RPS**).
    - **`go-stdlib-cgo`** (`1000m`, 8.5 MB anon RAM): #2 overall on `mixed_workload` (**917.1 RPS** `batch-full`, **856.9** `NORMAL`), #1 overall on `analytics_report` (**64.1 RPS**), **10,955.8 RPS** `crud_read`, **1,345.0 RPS** `fts_search` (**2.39×** `modernc`), **986.1 RPS** `join_report`, and **2,632.7 / 1,827.1 RPS** on `tx_orders` (`batch` / `batch-full`).
@@ -50,6 +54,22 @@ In v3, `node-express` (`better-sqlite3`) beat `rust-poem` (`sqlx-sqlite`) and `g
 5. **MongoDB 8 RS ACID (`1000m` sidecar):** Reached **72.7 RPS** on the rebalanced v4 `mixed_workload` (`p99 = 1,622 ms`), still trailing every SQL engine (`165–960 RPS`), and recorded errors/timeouts on `crud_write` (387), `top_products` (16), and `csv_export` (358) under `$lookup` pressure.
 
 ---
+
+### Local check: what the API ↔ DB network costs by itself
+
+Measured with `bench/scripts/run-local.sh` (x86 laptop on AC power, `go-stdlib`, median of 3 shuffled runs). API and DB always share **one** CPU quota and the load generator runs on other cores, so only the network path changes. Absolute RPS is not comparable with the ARM cluster tables.
+
+| Topology (typical durability) | `crud_read` RPS | `mixed_workload` RPS | `tx_orders` RPS | `crud_read` p50, 1 client | `tx_orders` p50, 1 client |
+|---|---:|---:|---:|---:|---:|
+| SQLite embedded (WAL + `NORMAL`) | 46,024 | 1,061 | 4,369 | 0.05 ms | 0.20 ms |
+| PostgreSQL sidecar (loopback) | 17,878 | 1,286 | 2,742 | 0.08 ms | 1.25 ms |
+| PostgreSQL, other container, no added delay | 17,080 | 1,339 | 2,737 | 0.08 ms | 1.27 ms |
+| PostgreSQL, 0.5 ms RTT | 17,179 | 1,277 | 2,615 | 0.73 ms | 4.32 ms |
+| PostgreSQL, 2 ms RTT | 12,870 | 1,221 | 1,853 | 2.34 ms | 12.12 ms |
+
+- **RTT hurts latency first, throughput later.** With one client, 0.5 ms RTT makes an order 3.4× slower. With 24 clients the CPU is still the limit, so throughput drops only 5%; at 2 ms it drops 32%.
+- The large 2-Pod drop in the cluster tables (`mixed_workload` 633 → 372 RPS) is therefore mostly the `500m + 500m` CPU split, not the network. TLS was not part of this local test.
+- `go-stdlib` uses the pure-Go SQLite driver, the slowest one on complex reads, so PostgreSQL leading `mixed_workload` here does not apply to the C drivers.
 
 ## 3. SQLite Driver Showdown (`1000m` In-Process, `SQLITE_READ_CONNS=4`)
 
@@ -196,7 +216,8 @@ Pure apples-to-apples comparison on identical schema, PRAGMAs, 64 MB WAL budget,
 
 ## 8. Saturation & Bottleneck Audit
 
-- **Host headroom:** Peak VM CPU across all 480 runs was **91.3%** (4-core ARM64 Ampere Altra node, all background workloads stopped during runs) — zero host saturation, zero SQL errors across all 469 SQL runs.
+- **Host headroom:** Peak VM CPU across all 480 runs was **91.3%** (**2 vCPU** ARM64 Neoverse-N1 node, all background workloads stopped during runs), with zero SQL errors across all 469 SQL runs. The load generator runs on the same node, so the fastest `crud_read` results are likely host-bound: `rust-poem-rusqlite` used only 0.65 of its 1.0 core while the VM sat at 91.3%. Read those as lower bounds.
+- **Single run per scenario:** each number is one 12–30 s run. `rust-poem + SQLite` `tx_orders` scored 685 RPS at `500m` and 656 at `1000m`, so treat gaps under ~20% as ties.
 - **Read, analytical, and mixed scenarios:** Cleanly saturated cgroup limits (`0.89–1.00` cores on `1000m` pods; `0.48–0.52` cores on `500m` SQLite and 2-Pod DB pods).
 - **SQLite pure writes (`crud_write`, `tx_orders`, `io_in_tx`):** Intentionally bounded by SQLite's **single global write lock** (`0.16–0.22` cores in unbatched `FULL` waiting on `fsync`, `0.03–0.09` cores in `io_in_tx` waiting on the 25 ms external HTTP call).
 - **PostgreSQL & MySQL connection pooling (`DB_MAX_CONNS=50`, server `max_connections=150`):** Zero connection-pool starvation under concurrency 32 + `k8s-gke-sim` RTT.

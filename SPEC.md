@@ -43,11 +43,16 @@ Every application binary/container MUST accept:
     - Stored generated `search_tsv TSVECTOR` column + GIN index so `ts_rank()` does not re-tokenize every matched row.
     - Connection pooling with `DB_MAX_CONNS` (default 50) and prepared statement caching.
   - **MySQL 8.4**:
-    - `--skip-log-bin` (single-node parity with Postgres's single WAL; avoids double-fsync XA 2PC), `--performance-schema=OFF`, `--mysqlx=0`, `--skip-name-resolve`, `--innodb-buffer-pool-size=256M`, `--innodb-redo-log-capacity=64M`, `--sort-buffer-size=4M`, `--join-buffer-size=4M`, `--tmp-table-size=32M`, `--max-heap-table-size=32M`, `--max-connections=150`.
+    - `--skip-log-bin` (single-node parity with Postgres's single WAL; avoids double-fsync XA 2PC), `--performance-schema=OFF`, `--mysqlx=0`, `--skip-name-resolve`, `--innodb-buffer-pool-size=256M`, `--innodb-redo-log-capacity=64M`, `--sort-buffer-size=2M`, `--join-buffer-size=2M`, `--tmp-table-size=16M`, `--max-heap-table-size=16M`, `--temptable-max-ram=128M`, `--max-connections=150`.
     - Durable mode: `--innodb-flush-log-at-trx-commit=1`; Async mode: `--innodb-flush-log-at-trx-commit=2`.
     - Client drivers MUST explicitly disable TLS when `DB_TLS=false`, enable TLS when `DB_TLS=true`, and avoid 3-RTT prepare/execute/close penalties (`InterpolateParams=true` in Go, JDBC statement/session caching in Java).
   - **Schema Auto-Migration**:
     - Apps should ensure schema tables exist on startup (idempotent `CREATE TABLE IF NOT EXISTS`) using the exact schema in `schemas/{sqlite,postgres,mysql}.sql`.
+
+- **Fairness rules for comparing results**:
+  - Same tuning for every stack on the same DB (statement caching, pool sizes, lockfiles).
+  - Headline comparisons use each DB as it is typically deployed (`db_mode=durable`): SQLite WAL + `synchronous=NORMAL`, PostgreSQL `synchronous_commit=on`, MySQL `flush_log_at_trx_commit=1`. Equal-durability comparisons are a separate view.
+  - `SQLITE_BATCH_TX` (application-level group commit) is an optimization, not typical usage, and never leads a headline.
 
 ## 3. Data Model (5 Tables)
 
