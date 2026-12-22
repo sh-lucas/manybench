@@ -16,8 +16,9 @@
   const DB_MAP = Object.fromEntries(DBS.map((d) => [d.id, d]));
   const STACK_MAP = Object.fromEntries(STACKS.map((s) => [s.id, s]));
 
-  // Each number is a single 12-30s run; below this gap we do not call a winner.
-  const TIE_PCT = 20;
+  // Below this gap we do not call a winner. From 3 repeated runs: reads mostly vary under 6%,
+  // anything that writes can reach ~20% (SQLite tx_orders far more).
+  const tiePct = (scenario) => (WRITE_SCENARIOS.has(scenario) ? 20 : 10);
 
   const METRIC_META = {
     rps: { label: "RPS", fmt: (v) => fmtRps(v) },
@@ -202,6 +203,7 @@
     const topo = TOPO_MAP[r.arch]?.name || r.arch;
     const rows = [
       ["RPS", r.success_reqs === 0 ? `0 (${r.error_reqs} err)` : fmtRps(r.rps)],
+      ["Rodadas", r.repeats > 1 ? `${r.repeats} (${fmtRps(r.rps_min)} a ${fmtRps(r.rps_max)} RPS)` : "1"],
       ["p50 / p99", r.success_reqs === 0 ? "erro/timeout" : `${fmtMs(r.p50_ms)} / ${fmtMs(r.p99_ms)}`],
       ["CPU/req", fmtCpuUs(r.total_cpu_us_per_req)],
       ["Cores API / DB", `${fmtNum(r.api_cores, 2)} / ${fmtNum(r.db_cores, 2)}`],
@@ -406,7 +408,7 @@
         const ratio = r.bVal / r.aVal;
         const logR = Math.log2(ratio);
         const absPct = Math.abs((Math.max(r.aVal, r.bVal) / Math.min(r.aVal, r.bVal) - 1) * 100);
-        const tie = absPct < TIE_PCT;
+        const tie = absPct < tiePct(r.scenario);
         const bw = Math.max(2, (Math.abs(logR) / scaleCap) * halfW);
         const multText = Math.max(ratio, 1 / ratio) >= 1.5
           ? `${fmtNum(Math.max(ratio, 1 / ratio), 1)}×`
@@ -660,7 +662,7 @@
     const stats = [
       ["#1 Carga mista (75/15/10)", `${fmtRps(topMixed.rps)} RPS`, `${shortConfigName(topMixed)} · p99 ${fmtMs(topMixed.p99_ms)}`],
       ["Sidecar → 2-Pod GKE (PG)", fmtPct(gkeDrop), `${fmtRps(rustPgSidecarMixed.rps)} → ${fmtRps(rustPgGkeMixed.rps)} RPS no mixed (500m+500m + TLS)`],
-      ["PG vs MySQL (Misto)", `${fmtNum(pgLeadMixed, 1)}×`, `PG vence mixed e analíticas · crud_read: ${Math.abs(myLeadRead) < TIE_PCT ? "empate" : "MySQL à frente"} (MySQL ${fmtPct(myLeadRead)})`],
+      ["PG vs MySQL (Misto)", `${fmtNum(pgLeadMixed, 1)}×`, `PG vence mixed e analíticas · crud_read: ${Math.abs(myLeadRead) < tiePct("crud_read") ? "empate" : "MySQL à frente"} (MySQL ${fmtPct(myLeadRead)})`],
       ["Menor RAM da API (anon)", `${fmtNum(minRamRun.api_mem_anon_mb, 1)} MB`, `Rust 3–4 MB · Go ~8 MB · Express ~45–75 MB · Java ~449 MB`],
     ];
     document.getElementById("stat-strip").innerHTML = stats
@@ -1077,13 +1079,14 @@
       const rb = getRun(stB, db, arch, sc, "durable");
       if (!ra || !rb) return null;
       const ratio = rb.rps > 0 && ra.rps > 0 ? rb.rps / ra.rps : 1;
-      const winStr = Math.max(ratio, 1 / ratio) - 1 < TIE_PCT / 100
+      const winStr = Math.max(ratio, 1 / ratio) - 1 < tiePct(sc) / 100
         ? "Empate técnico"
         : ratio > 1
           ? `${STACK_MAP[stB].short} ${fmtNum(ratio, 2)}×`
           : `${STACK_MAP[stA].short} ${fmtNum(1 / ratio, 2)}×`;
       return {
         label: SCENARIO_MAP[sc].short,
+        scenario: sc,
         aVal: ra.rps,
         bVal: rb.rps,
         aDisplay: fmtRps(ra.rps),
@@ -1115,12 +1118,12 @@
     let winsA = 0, winsB = 0, ties = 0;
     rows.forEach((r) => {
       const d = Math.max(r.bVal / r.aVal, r.aVal / r.bVal) - 1;
-      if (d < TIE_PCT / 100) ties++;
+      if (d < tiePct(r.scenario) / 100) ties++;
       else if (r.aVal > r.bVal) winsA++;
       else winsB++;
     });
     document.getElementById("lang-pair-caption").innerHTML =
-      `Em <strong>${DB_MAP[db].name} (${TOPO_MAP[arch].short})</strong>: <strong>${STACK_MAP[stA].short}</strong> vence em ${winsA}, <strong>${STACK_MAP[stB].short}</strong> em ${winsB}, empate (&lt;${TIE_PCT}%) em ${ties}. Escala log₂ simétrica: 2× para cada lado tem o mesmo comprimento visual.`;
+      `Em <strong>${DB_MAP[db].name} (${TOPO_MAP[arch].short})</strong>: <strong>${STACK_MAP[stA].short}</strong> vence em ${winsA}, <strong>${STACK_MAP[stB].short}</strong> em ${winsB}, empate (&lt;10% em leitura, &lt;20% em escrita) em ${ties}. Escala log₂ simétrica: 2× para cada lado tem o mesmo comprimento visual.`;
   }
 
   // ---------- Section 03: Databases ----------
@@ -1134,11 +1137,12 @@
       const rPg = getRun(stack, "postgres", arch, sc, "durable");
       if (!rMy || !rPg) return null;
       const ratio = rPg.rps / rMy.rps;
-      const winStr = Math.max(ratio, 1 / ratio) - 1 < TIE_PCT / 100
+      const winStr = Math.max(ratio, 1 / ratio) - 1 < tiePct(sc) / 100
         ? "Empate técnico"
         : ratio > 1 ? `PostgreSQL ${fmtNum(ratio, 2)}×` : `MySQL ${fmtNum(1 / ratio, 2)}×`;
       return {
         label: SCENARIO_MAP[sc].short,
+        scenario: sc,
         aVal: rMy.rps,
         bVal: rPg.rps,
         aDisplay: fmtRps(rMy.rps),

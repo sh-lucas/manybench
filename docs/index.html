@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=4.1" />
+  <link rel="stylesheet" href="styles.css?v=4.2" />
 </head>
 <body>
   <header class="site-header">
@@ -310,22 +310,22 @@
               <tr>
                 <td>Single-node, máximo throughput</td>
                 <td><strong>Rust (rusqlite) ou Go (CGO) + SQLite WAL</strong></td>
-                <td>#1 e #2 no mixed em uso típico (937 / 857 RPS com WAL + NORMAL), 15,4k read, 11,2 CSV; 4–8,5 MB RAM.</td>
+                <td>Na frente no mixed em uso típico (904 / 856 RPS com WAL + NORMAL, empatados com Express em 847), 15,8k read; 4–8 MB RAM.</td>
               </tr>
               <tr>
                 <td>SaaS equilibrado / analítico / multi-réplica</td>
                 <td><strong>Rust ou Go + PostgreSQL 17</strong></td>
-                <td>3–8 MB RAM, 628–633 RPS no mixed (2× MySQL), 43 RPS analytics, 557–773 RPS em I/O na TX.</td>
+                <td>3–8 MB RAM, 609–650 RPS no mixed (2× MySQL), 41–43 RPS analytics, 535–773 RPS em I/O na TX.</td>
               </tr>
               <tr>
                 <td>OLTP puro (leituras PK e TX curtas)</td>
                 <td><strong>MySQL 8.4 ou PostgreSQL 17</strong></td>
-                <td>Empate em crud_read; MySQL à frente em 2-Pod GKE tx_orders (+27–33%), mas perde 2–4× em analíticas/mixed.</td>
+                <td>MySQL à frente em crud_read (+8–16%) e em 2-Pod GKE tx_orders (+27–33%), mas perde 2–4× em analíticas/mixed.</td>
               </tr>
               <tr>
                 <td>Time TypeScript / Node</td>
                 <td><strong>Express 5 (+ better-sqlite3 / pg)</strong></td>
-                <td>825 RPS no SQLite mixed e 590 RPS no PG mixed; NestJS adiciona 2–3× RAM e reduz mixed PG em -19%.</td>
+                <td>847 RPS no SQLite mixed e 590 RPS no PG mixed; NestJS adiciona 2–3× RAM e reduz mixed PG em -19%.</td>
               </tr>
               <tr>
                 <td>Evitar nestes casos</td>
@@ -582,7 +582,7 @@
 
   <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
 
-  <script src="data.js?v=4.1"></script>
-  <script src="app.js?v=4.1"></script>
+  <script src="data.js?v=4.2"></script>
+  <script src="app.js?v=4.2"></script>
 </body>
 </html>

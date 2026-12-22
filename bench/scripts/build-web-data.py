@@ -56,6 +56,7 @@ def extract_runs():
         win = float(tl.get("window_sec", 0) or 0)
         total_reqs = int(ld.get("total_reqs", 0) or 0)
         success_reqs = int(ld.get("success_reqs", 0) or 0)
+        rep = d.get("repeats") or {}
         error_reqs = int(ld.get("error_reqs", 0) or 0)
 
         flags = []
@@ -132,6 +133,9 @@ def extract_runs():
                 "status_counts": ld.get("status_counts", {}),
                 "breakdown": ld.get("breakdown") or {},
                 "flags": flags,
+                "repeats": rep.get("n", 1),
+                "rps_min": rep.get("rps_min"),
+                "rps_max": rep.get("rps_max"),
             }
         )
     return runs
@@ -350,8 +354,8 @@ def main():
                 "color": "#4f83cc",
                 "config": "WAL + mmap 1GB + cache 16MB + 4 leitores + checkpointer 5s (+ FULL / Batch SAVEPOINT)",
                 "pros": [
-                    "Com drivers C nativos (rusqlite / mattn CGO), lidera quase tudo: 15.390 RPS read, 1.368 FTS, 1.337 join, 64,1 analytics, 11,2 CSV e 960 RPS no mixed_workload (p99 170ms).",
-                    "Batch-FULL (SAVEPOINT) chega a 2.160 RPS em tx_orders com fsync estrito — 2,1× acima do Postgres durável.",
+                    "Com drivers C nativos (rusqlite / mattn CGO), lidera quase tudo: 15.774 RPS read, 1.399 FTS, 1.340 join, 65,2 analytics, 11,2 CSV e 904 RPS no mixed_workload em uso típico (p99 191ms).",
+                    "Batch-FULL (SAVEPOINT) chega a 2.160 RPS em tx_orders com fsync estrito — 2,2× acima do Postgres durável.",
                     "Sem processo extra: 4,1–8,5 MB RAM anon em Rust/Go; mesmo com 500m supera PG 2-Pod no mixed.",
                 ],
                 "cons": [
@@ -366,13 +370,13 @@ def main():
                 "color": "#3ca37c",
                 "config": "postgres:17-alpine, WAL 64MB, random_page_cost=1.5, jit=off, search_tsv STORED + GIN, pool 50",
                 "pros": [
-                    "Líder em concorrência multi-escritor (io_in_tx: 557 durável / 773 async) e top_products (17,2–17,8 RPS).",
-                    "Com random_page_cost=1.5, analytics subiu ~70% para 42,5–43,6 RPS em todos os drivers e mixed chegou a 633 RPS (2× acima do MySQL).",
+                    "Líder em concorrência multi-escritor (io_in_tx: 554 durável / 773 async) e top_products (17,2–17,8 RPS).",
+                    "Com random_page_cost=1.5, analytics subiu ~70% para ~40–43 RPS em todos os drivers e mixed chegou a 650 RPS (2× acima do MySQL).",
                     "Consumo moderado de RAM (~200–255 MB).",
                 ],
                 "cons": [
-                    "Em OLTP simples (crud_read), fica ~10–15% atrás do MySQL 8.4.",
-                    "Em 2-Pod 500m+500m, a cota rígida corta analíticas e mixed quase pela metade (633 → 310–372 RPS).",
+                    "Em OLTP simples (crud_read), fica ~8–14% atrás do MySQL 8.4.",
+                    "Em 2-Pod 500m+500m, a cota rígida corta analíticas e mixed quase pela metade (650 → 310–372 RPS).",
                 ],
             },
             {
@@ -381,11 +385,11 @@ def main():
                 "color": "#c98b3c",
                 "config": "mysql:8.4, sem binlog (paridade single-node), redo 64MB, perf_schema off",
                 "pros": [
-                    "Vence Postgres em OLTP simples: crud_read (4.487 vs 3.850 RPS), tx_orders async (1.417 vs 1.223) e 2-Pod GKE tx_orders (+27–33%).",
+                    "Vence Postgres em OLTP simples: crud_read (4.518 vs 3.910 RPS), tx_orders async (1.417 vs 1.223) e 2-Pod GKE tx_orders (+27–33%).",
                     "RAM ~330 MB com performance_schema desativado.",
                 ],
                 "cons": [
-                    "Fica muito atrás do Postgres em SQL analítico: FTS (4× menor), top_products (4,4×), analytics (2,9×), CSV (2,4×) e mixed_workload (2× menor: 288–314 vs 628–633 RPS).",
+                    "Fica muito atrás do Postgres em SQL analítico: FTS (4× menor), top_products (4,4×), analytics (2,9×), CSV (2,4×) e mixed_workload (2× menor: 290–303 vs 609–650 RPS).",
                     "p99 no mixed_workload fica em 1,7–2,1s (vs ~600–700ms no Postgres e ~170–250ms no SQLite C).",
                 ],
             },
@@ -412,7 +416,7 @@ def main():
                 "runtime": "Rust 2024, Poem 3, rusqlite 0.44 (C -O3)",
                 "color": "#d95f36",
                 "pros": [
-                    "#1 geral em 7 dos 11 cenários: crud_read (15.390), fts_search (1.368), join_report (1.337), csv_export (11,2 — 12,4× o sqlx!), mixed_workload (960 batch-full / 937 normal) e batch writes (3.161 / 3.099 RPS).",
+                    "Lidera crud_read (15.774), join_report (1.340), csv_export (11,2, cerca de 13× o sqlx) e batch writes (3.161 / 3.099 RPS). No mixed (904) e no FTS (1.399) empata com os outros drivers C.",
                     "Apenas 4,1 MB RAM anon em leitura; elimina o gargalo de canal por linha do sqlx-sqlite.",
                 ],
                 "cons": [
@@ -427,8 +431,8 @@ def main():
                 "runtime": "Go 1.27, mattn/go-sqlite3 (C -O3) + stmt cache",
                 "color": "#2f7fb8",
                 "pros": [
-                    "2,2–2,4× mais rápido que modernc (Go puro) em FTS (1.345), analytics (64,1 — #1 geral!), top_products (16,1) e 1,9× no mixed_workload (857 normal / 917 batch-full).",
-                    "8,5 MB RAM anon; supera Node better-sqlite3 no mixed e empata em analytics/top_products.",
+                    "2,2–2,4× mais rápido que modernc (Go puro) em FTS (1.374), analytics (65,2) e top_products (15,9), e 1,8× no mixed_workload (856 em uso típico).",
+                    "8,1 MB RAM anon; empata com Node better-sqlite3 em mixed, analytics e top_products.",
                 ],
                 "cons": [
                     "Exige CGO/gcc na compilação e libc em runtime (debian-slim em vez de scratch); apenas SQLite.",
@@ -442,11 +446,11 @@ def main():
                 "runtime": "Rust 2024, Tokio, SQLx 0.8 (SQLite/PG/MySQL)",
                 "color": "#c8714a",
                 "pros": [
-                    "Líder geral em PG/MySQL: 633 RPS no PG mixed, 4.487 MySQL read, 5,0 PG CSV, 773 io_in_tx async.",
-                    "Menor RAM anônima: 3,2–3,6 MB.",
+                    "Na frente ou empatado em PG/MySQL: 650 RPS no PG mixed, 4.518 MySQL read, 5,1 PG CSV, 773 io_in_tx async.",
+                    "Menor RAM anônima: 3,0–3,5 MB.",
                 ],
                 "cons": [
-                    "No SQLite, sqlx-sqlite usa canal async por linha: CSV fica em 0,9 RPS (12× atrás do rusqlite) e mixed em 672 RPS.",
+                    "No SQLite, sqlx-sqlite usa canal async por linha: CSV fica em 0,8 RPS (cerca de 13× atrás do rusqlite) e mixed em 704 RPS.",
                 ],
             },
             {
@@ -457,11 +461,11 @@ def main():
                 "runtime": "Go 1.27, pgx, go-sql-driver, modernc/sqlite",
                 "color": "#4b9ac2",
                 "pros": [
-                    "Empata ou vence Rust em PG/MySQL (4.069 PG read, 1.315 PG FTS, 628 PG mixed, 4.477 MySQL read) e lidera em 2-Pod GKE read/write.",
-                    "Binário estático puro (CGO=0); com cache de statements, SQLite read subiu para 10.048 RPS.",
+                    "Empata com Rust em PG/MySQL (4.059 PG read, 1.286 PG FTS, 609 PG mixed, 4.477 MySQL read) e lidera em 2-Pod GKE read/write.",
+                    "Binário estático puro (CGO=0); com cache de statements, SQLite read fica em 9.922 RPS.",
                 ],
                 "cons": [
-                    "modernc.org/sqlite (Go puro) ainda é ~2× mais lento que C nativo em joins/analytics/mixed SQLite (461 vs 857 RPS CGO).",
+                    "modernc.org/sqlite (Go puro) ainda é ~2× mais lento que C nativo em joins/analytics/mixed SQLite (470 vs 856 RPS CGO).",
                 ],
             },
             {
@@ -472,10 +476,10 @@ def main():
                 "runtime": "Go 1.27, Gin Release (modernc/pgx/mysql)",
                 "color": "#5db3b8",
                 "pros": [
-                    "Empate técnico com Go stdlib em PG e MySQL (593 PG mixed, 314 MySQL mixed).",
+                    "Empate com Go stdlib em SQLite, PG e MySQL (473 / 617 / 290 no mixed).",
                 ],
                 "cons": [
-                    "Overhead leve em CRUD simples de alto RPS; usa modernc no SQLite.",
+                    "Usa modernc no SQLite, ~2× mais lento que C nativo em consultas pesadas.",
                 ],
             },
             {
@@ -486,7 +490,7 @@ def main():
                 "runtime": "Node 24, better-sqlite3 (C), pg, mysql2",
                 "color": "#6ba866",
                 "pros": [
-                    "3º geral no mixed_workload SQLite (825 RPS, p99 181ms) e forte em 500m (504 RPS); encosta em Go/Rust no PG mixed (590 RPS).",
+                    "Empata com Rust e Go em C no mixed_workload SQLite (847 RPS, p99 174ms) e forte em 500m (504 RPS); encosta em Go/Rust no PG mixed (590 RPS).",
                 ],
                 "cons": [
                     "Event loop limita CRUD simples de alto RPS (~30–70% abaixo de Go/Rust) e bloqueia sob queries pesadas síncronas (top_products p99 6,9s).",
@@ -541,7 +545,7 @@ def main():
                 "severity": "media",
                 "title": "Driver SQLite muda o resultado em 2× a 12× na mesma linguagem",
                 "affected": "Go (CGO vs modernc) e Rust (rusqlite vs sqlx)",
-                "detail": "Compilar libsqlite3 em C nativo com flags de produção (-O3, MEMSTATUS=0, OMIT_PROGRESS_CALLBACK) e sem canal async por linha deu +86% no mixed_workload em Go (461 → 857 RPS) e 12,4× no CSV em Rust (0,9 → 11,2 RPS).",
+                "detail": "Compilar libsqlite3 em C nativo com flags de produção (-O3, MEMSTATUS=0, OMIT_PROGRESS_CALLBACK) e sem canal async por linha deu +82% no mixed_workload em Go (470 → 856 RPS) e cerca de 13× no CSV em Rust (0,8 → 11,2 RPS).",
                 "fix": "Para SQLite em produção em Rust/Go, prefira rusqlite ou mattn/go-sqlite3 (CGO) se puder compilar com C.",
             },
             {
@@ -577,28 +581,20 @@ def main():
                 "fix": "Modelagem orientada a documentos exige desnormalização para evitar $lookup pesado.",
             },
             {
-                "id": "gin-stmt-cache",
-                "severity": "media",
-                "title": "Go Gin + SQLite foi medido sem cache de statements",
-                "affected": "go-gin com SQLite (todas as leituras)",
-                "detail": "O go-stdlib reutilizava statements preparados e o go-gin não, então a diferença publicada (10.048 vs 7.068 RPS em crud_read) não mede o framework. O código já foi igualado; estes números ainda são os antigos.",
-                "fix": "Não use esse par para comparar Gin com net/http até a próxima rodada no cluster.",
-            },
-            {
                 "id": "shared-host",
                 "severity": "media",
                 "title": "Gerador de carga divide os 2 vCPU com a API",
                 "affected": "crud_read nas stacks mais rápidas",
-                "detail": f"O nó tem 2 vCPU e o loadgen roda nele. A VM chegou a {max_vm:.1f}% enquanto o pod do rusqlite usava só 0,65 dos 1,0 core em crud_read: o teto ali pode ser a máquina, não a API.",
+                "detail": f"O nó tem 2 vCPU e o loadgen roda nele. A VM chegou a {max_vm:.1f}% enquanto o pod do rusqlite usava só 0,64 dos 1,0 core em crud_read: o teto ali pode ser a máquina, não a API.",
                 "fix": "Leia o crud_read das stacks mais rápidas como piso. bench/scripts/run-local.sh separa os núcleos do gerador.",
             },
             {
                 "id": "single-run",
                 "severity": "media",
-                "title": "Rodada única por cenário (0 erros nos 469 runs SQL)",
-                "affected": f"{len(labels)} configurações · VM pico {max_vm:.1f}%",
-                "detail": "Todos os 469 runs SQL concluíram com 0 erros e banco limpo por stack, mas é uma rodada só por cenário. Exemplo do ruído: rust-poem + SQLite fez 685 RPS em tx_orders com 500m e 656 com 1000m.",
-                "fix": "Trate diferenças menores que ~20% como empate.",
+                "title": "11 configurações têm 3 rodadas; as outras 44, só uma",
+                "affected": "Todos os cenários, sobretudo tx_orders com SQLite",
+                "detail": "Onde há 3 rodadas, o número é a mediana e o tooltip mostra a faixa. A variação típica foi de 3,6%, mas tx_orders com SQLite variou até 72% na mesma configuração (go-stdlib: 758, 1.035 e 1.502 RPS), provavelmente por pausas do disco. image_upload ficou até 25% abaixo da rodada antiga, então não compare uploads entre rodadas.",
+                "fix": "Trate como empate diferenças abaixo de 10% em leitura e de 20% em misto e escrita. Não use tx_orders para ranquear drivers SQLite.",
             },
         ],
         "runs": runs,
