@@ -6,7 +6,7 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY package.json ./
+COPY package.json package-lock.json ./
 RUN npm install && npm rebuild better-sqlite3
 
 COPY tsconfig.json tsconfig.build.json nest-cli.json ./

@@ -5,7 +5,7 @@ WORKDIR /app
 ENV CFLAGS="-O3 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_PROGRESS_CALLBACK -DSQLITE_OMIT_SHARED_CACHE -DSQLITE_THREADSAFE=2 -DSQLITE_MAX_MMAP_SIZE=1073741824"
 
 # Cache dependencies first
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 RUN mkdir -p src && echo 'fn main() {}' > src/main.rs && \
     cargo build --release && \
     rm -rf src

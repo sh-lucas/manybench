@@ -3,7 +3,7 @@ FROM rust:1-bookworm AS builder
 WORKDIR /app
 
 # Cache dependencies first
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 RUN mkdir -p src && echo 'fn main() {}' > src/main.rs && \
     cargo build --release && \
     rm -rf src
