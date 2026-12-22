@@ -72,7 +72,7 @@ func loadConfig() config {
 		SQLiteSyncMode:             envOr("SQLITE_SYNC_MODE", "NORMAL"),
 		SQLiteCacheKB:              parsePositiveIntEnv("SQLITE_CACHE_KB", 16000),
 		SQLiteCheckpointIntervalMs: parseNonNegativeIntEnv("SQLITE_CHECKPOINT_INTERVAL_MS", 5000),
-		SQLiteReadConns:            parsePositiveIntEnv("SQLITE_READ_CONNS", 8),
+		SQLiteReadConns:            parsePositiveIntEnv("SQLITE_READ_CONNS", 4),
 	}
 }
 
@@ -113,6 +113,8 @@ func (a *App) Close() {
 			a.checkpointWG.Wait()
 		})
 	}
+	a.readStmts.closeAll()
+	a.writeStmts.closeAll()
 	if a.checkpointDB != nil {
 		a.checkpointDB.Close()
 	}

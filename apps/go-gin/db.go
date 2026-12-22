@@ -26,7 +26,7 @@ const (
 	defaultMaxConns             = 50
 	defaultSQLiteSyncMode       = "NORMAL"
 	defaultSQLiteCacheKB        = 16000
-	defaultSQLiteReaderMaxConns = 8
+	defaultSQLiteReaderMaxConns = 4
 	sqliteWALSizeLimitBytes     = 67108864
 )
 
@@ -38,6 +38,9 @@ type App struct {
 	uploadDir  string
 	mockIOURL  string
 	httpClient *http.Client
+
+	readStmts  stmtCache
+	writeStmts stmtCache
 
 	checkpointDB   *sql.DB
 	checkpointStop chan struct{}

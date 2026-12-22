@@ -64,7 +64,7 @@ func parseID(c *gin.Context) (int64, bool) {
 }
 
 func (a *App) getProductByID(c *gin.Context, id int64) (Product, error) {
-	row := a.readDB().QueryRowContext(c.Request.Context(),
+	row := a.queryRowRead(c.Request.Context(),
 		a.rebind("SELECT "+productCols+" FROM products WHERE id = ?"), id)
 	return scanProduct(row)
 }
@@ -92,7 +92,7 @@ func (a *App) handleListProducts(c *gin.Context) {
 	if offset < 0 {
 		offset = 0
 	}
-	rows, err := a.readDB().QueryContext(c.Request.Context(),
+	rows, err := a.queryRead(c.Request.Context(),
 		a.rebind("SELECT "+productCols+" FROM products ORDER BY id ASC LIMIT ? OFFSET ?"),
 		limit, offset)
 	if err != nil {
@@ -142,7 +142,7 @@ func (a *App) handleCreateProduct(c *gin.Context) {
 	}
 	now := time.Now().UTC()
 	query := a.rebind("INSERT INTO products (category_id, sku, name, description, price_cents, stock, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-	id, err := insertReturningID(c.Request.Context(), a.writeDB(), a.driver, query,
+	id, err := insertReturningID(c.Request.Context(), a.writeExecer(), a.driver, query,
 		in.CategoryID, in.SKU, in.Name, in.Description, in.PriceCents, in.Stock, in.Status, a.timeValue(now))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -194,11 +194,11 @@ func (a *App) handleUpdateProduct(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		row := a.writeDB().QueryRowContext(ctx,
+		row := a.writeExecer().QueryRowContext(ctx,
 			"SELECT "+productCols+" FROM products WHERE id = ?", id)
 		p, err = scanProduct(row)
 	} else {
-		row := a.writeDB().QueryRowContext(ctx,
+		row := a.writeExecer().QueryRowContext(ctx,
 			a.rebind("UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? WHERE id = ? RETURNING "+productCols),
 			in.Name, in.Description, in.PriceCents, in.Stock, in.Status, id)
 		p, err = scanProduct(row)
@@ -258,19 +258,19 @@ func (a *App) handleSearchProducts(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{"items": items, "query": q, "count": 0})
 			return
 		}
-		rows, err = a.readDB().QueryContext(ctx,
+		rows, err = a.queryRead(ctx,
 			"SELECT p.id, p.category_id, p.sku, p.name, p.description, p.price_cents, p.stock, p.status, p.created_at "+
 				"FROM products_fts f JOIN products p ON p.id = f.rowid "+
 				"WHERE products_fts MATCH ? ORDER BY bm25(products_fts) LIMIT ?",
 			match, limit)
 	case "postgres":
-		rows, err = a.readDB().QueryContext(ctx,
+		rows, err = a.queryRead(ctx,
 			a.rebind("SELECT "+productCols+" FROM products, plainto_tsquery('english', ?) AS q "+
 				"WHERE search_tsv @@ q "+
 				"ORDER BY ts_rank(search_tsv, q) DESC LIMIT ?"),
 			q, limit)
 	case "mysql":
-		rows, err = a.readDB().QueryContext(ctx,
+		rows, err = a.queryRead(ctx,
 			"SELECT "+productCols+" FROM products "+
 				"WHERE MATCH(name, description) AGAINST(? IN NATURAL LANGUAGE MODE) LIMIT ?",
 			q, limit)
@@ -548,7 +548,7 @@ func (a *App) handleOrderReport(c *gin.Context) {
 	ORDER BY p.price_cents DESC, o.created_at DESC
 	LIMIT ? OFFSET ?`
 
-	rows, err := a.readDB().QueryContext(c.Request.Context(), a.rebind(query),
+	rows, err := a.queryRead(c.Request.Context(), a.rebind(query),
 		region, categorySlug, status, limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -639,7 +639,7 @@ func (a *App) handleAnalyticsReport(c *gin.Context) {
 	ORDER BY total_revenue_cents DESC, c.id ASC
 	LIMIT 10`, avgExpr)
 
-	rows, err := a.readDB().QueryContext(c.Request.Context(), a.rebind(query), region, status)
+	rows, err := a.queryRead(c.Request.Context(), a.rebind(query), region, status)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -736,7 +736,7 @@ func (a *App) handleTopProductsReport(c *gin.Context) {
 	ORDER BY total_revenue_cents DESC, product_id ASC
 	LIMIT ?`, shareExpr)
 
-	rows, err := a.readDB().QueryContext(c.Request.Context(), a.rebind(query), tier, limit)
+	rows, err := a.queryRead(c.Request.Context(), a.rebind(query), tier, limit)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -795,7 +795,7 @@ func (a *App) handleExportOrdersCSV(c *gin.Context) {
 	ORDER BY o.id ASC
 	LIMIT ?`
 
-	rows, err := a.readDB().QueryContext(c.Request.Context(), a.rebind(query), limit)
+	rows, err := a.queryRead(c.Request.Context(), a.rebind(query), limit)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -924,7 +924,7 @@ func (a *App) handleUpload(c *gin.Context) {
 
 	now := time.Now().UTC()
 	query := a.rebind("INSERT INTO media_files (filename, content_type, size_bytes, sha256, storage_path, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-	id, err := insertReturningID(c.Request.Context(), a.writeDB(), a.driver, query,
+	id, err := insertReturningID(c.Request.Context(), a.writeExecer(), a.driver, query,
 		filename, contentType, int64(len(data)), digest, storagePath, a.timeValue(now))
 	if err != nil {
 		_ = os.Remove(storagePath)
@@ -948,7 +948,7 @@ func (a *App) handleDeleteUpload(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	var storagePath string
-	err := a.writeDB().QueryRowContext(ctx,
+	err := a.writeExecer().QueryRowContext(ctx,
 		a.rebind("SELECT storage_path FROM media_files WHERE id = ?"), id).Scan(&storagePath)
 	if errors.Is(err, sql.ErrNoRows) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "upload not found"})

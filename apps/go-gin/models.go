@@ -176,19 +176,11 @@ func clampInt(v, min, max int) int {
 // Every alphanumeric token is double-quoted, avoiding FTS5 syntax errors from
 // punctuation while retaining natural AND semantics between terms.
 func sanitizeFTSQuery(q string) string {
-	fields := strings.Fields(q)
-	tokens := make([]string, 0, len(fields))
-	for _, field := range fields {
-		var b strings.Builder
-		for _, r := range field {
-			if unicode.IsLetter(r) || unicode.IsDigit(r) {
-				b.WriteRune(r)
-			}
-		}
-		if b.Len() > 0 {
-			tok := strings.ReplaceAll(b.String(), `"`, `""`)
-			tokens = append(tokens, `"`+tok+`"`)
-		}
+	fields := strings.FieldsFunc(q, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	for i, field := range fields {
+		fields[i] = `"` + field + `"`
 	}
-	return strings.Join(tokens, " ")
+	return strings.Join(fields, " ")
 }
