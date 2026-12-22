@@ -90,3 +90,17 @@ cd ..
 ./bench/bin/verify -url http://127.0.0.1:8080
 ./bench/bin/loadgen -url http://127.0.0.1:8080 -scenario crud_read -concurrency 32 -duration 15s
 ```
+
+### Measuring the network cost between API and DB
+
+In the K8s topologies, moving the DB to another Pod also splits the CPU quota (`1000m` shared → `500m + 500m`), so their gap mixes both effects. `run-local.sh` (rootless podman) isolates the network: API and DB always share one CPU quota, the load generator runs on other cores, and only the network path changes. Runs are repeated in shuffled order on a fresh DB.
+
+```bash
+podman build -t mb-local/go-stdlib apps/go-stdlib
+# <stack>:<db>:<mode>:<net>, where net is "lo" (sidecar/embedded) or an RTT between containers
+bench/scripts/run-local.sh /tmp/arch \
+  go-stdlib:sqlite:batch-full:lo go-stdlib:postgres:durable:lo \
+  go-stdlib:postgres:durable:0ms go-stdlib:postgres:durable:0.5ms go-stdlib:postgres:durable:2ms
+```
+
+`bench/scripts/median.py` collapses repeated cluster runs into the median run plus its spread.
