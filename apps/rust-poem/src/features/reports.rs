@@ -343,11 +343,11 @@ pub async fn analytics_report(
                     c.id AS category_id, \
                     c.slug AS category_slug, \
                     c.name AS category_name, \
-                    COUNT(*) AS order_count, \
+                    CAST(COUNT(*) AS SIGNED) AS order_count, \
                     CAST(SUM(o.quantity) AS SIGNED) AS total_units, \
                     CAST(SUM(o.total_cents) AS SIGNED) AS total_revenue_cents, \
                     CAST(ROUND(AVG(o.total_cents)) AS SIGNED) AS avg_order_cents, \
-                    COUNT(DISTINCT o.user_id) AS unique_buyers \
+                    CAST(COUNT(DISTINCT o.user_id) AS SIGNED) AS unique_buyers \
                  FROM orders o \
                  INNER JOIN users u ON o.user_id = u.id \
                  INNER JOIN products p ON o.product_id = p.id \
@@ -469,7 +469,7 @@ pub async fn top_products(
                         p.name AS product_name, \
                         c.id AS category_id, \
                         c.slug AS category_slug, \
-                        COUNT(*) AS order_count, \
+                        CAST(COUNT(*) AS SIGNED) AS order_count, \
                         CAST(SUM(o.quantity) AS SIGNED) AS total_units, \
                         CAST(SUM(o.total_cents) AS SIGNED) AS total_revenue_cents \
                     FROM orders o \

@@ -121,10 +121,12 @@ impl DbPool {
                 })
             }
             DbDriver::Postgres => {
-                let mut opts = PgConnectOptions::from_str(&config.database_url)?;
-                if config.db_tls {
-                    opts = opts.ssl_mode(PgSslMode::Require);
-                }
+                let ssl_mode = if config.db_tls {
+                    PgSslMode::Require
+                } else {
+                    PgSslMode::Disable
+                };
+                let opts = PgConnectOptions::from_str(&config.database_url)?.ssl_mode(ssl_mode);
                 let pool = PgPoolOptions::new()
                     .max_connections(config.db_max_conns)
                     .acquire_timeout(Duration::from_secs(30))

@@ -90,7 +90,7 @@ pub async fn create_order_with_io(
         return Err(AppError::BadRequest("quantity must be >= 1".to_string()));
     }
 
-    let delay_ms = req.delay_ms.min(5000);
+    let delay_ms = req.delay_ms.clamp(0, 5000) as u64;
     let order = execute_order_tx(&state.db, &state.http, &state.config.mock_io_url, req.user_id, req.product_id, req.quantity, None, Some(delay_ms)).await?;
     Ok((StatusCode::CREATED, Json(order)))
 }

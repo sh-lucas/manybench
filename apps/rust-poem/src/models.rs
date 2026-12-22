@@ -96,7 +96,7 @@ pub struct CreateOrderRequest {
     pub notes: String,
 }
 
-fn default_delay_ms() -> u64 {
+fn default_delay_ms() -> i64 {
     25
 }
 
@@ -106,7 +106,7 @@ pub struct CreateOrderWithIoRequest {
     pub product_id: i64,
     pub quantity: i32,
     #[serde(default = "default_delay_ms")]
-    pub delay_ms: u64,
+    pub delay_ms: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

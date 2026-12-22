@@ -99,7 +99,7 @@ impl Config {
             .map_err(|e| format!("invalid SQLITE_CHECKPOINT_INTERVAL_MS: {e}"))?;
 
         let sqlite_read_conns = env::var("SQLITE_READ_CONNS")
-            .unwrap_or_else(|_| "8".to_string())
+            .unwrap_or_else(|_| "4".to_string())
             .parse::<u32>()
             .map_err(|e| format!("invalid SQLITE_READ_CONNS: {e}"))?
             .max(1);

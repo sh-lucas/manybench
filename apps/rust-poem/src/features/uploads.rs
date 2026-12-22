@@ -40,7 +40,8 @@ pub async fn upload_file(
         .await
         .map_err(|e| {
             let msg = e.to_string();
-            if msg.to_ascii_lowercase().contains("limit") {
+            let lower = msg.to_ascii_lowercase();
+            if lower.contains("limit") || lower.contains("too large") || lower.contains("payload") {
                 AppError::PayloadTooLarge("upload exceeds 10 MB limit".to_string())
             } else {
                 AppError::BadRequest(format!("failed to read upload body: {msg}"))
@@ -137,7 +138,7 @@ pub async fn delete_upload(
 ) -> Result<Response, AppError> {
     let storage_path: Option<String> = match &state.db {
         DbPool::Sqlite { write, .. } => {
-            let row = sqlx::query("SELECT storage_path FROM media_files WHERE id = ?")
+            let row = sqlx::query("DELETE FROM media_files WHERE id = ? RETURNING storage_path")
                 .bind(id)
                 .fetch_optional(write)
                 .await?;
@@ -145,10 +146,6 @@ pub async fn delete_upload(
                 Some(r) => r.get::<String, _>("storage_path"),
                 None => return Err(AppError::NotFound("upload not found".to_string())),
             };
-            sqlx::query("DELETE FROM media_files WHERE id = ?")
-                .bind(id)
-                .execute(write)
-                .await?;
             Some(path)
         }
         DbPool::Postgres(pool) => {
@@ -163,18 +160,23 @@ pub async fn delete_upload(
             Some(path)
         }
         DbPool::MySql(pool) => {
-            let row = sqlx::query("SELECT storage_path FROM media_files WHERE id = ?")
+            let mut tx = pool.begin().await?;
+            let row = sqlx::query("SELECT storage_path FROM media_files WHERE id = ? FOR UPDATE")
                 .bind(id)
-                .fetch_optional(pool)
+                .fetch_optional(&mut *tx)
                 .await?;
             let path = match row {
                 Some(r) => r.get::<String, _>("storage_path"),
-                None => return Err(AppError::NotFound("upload not found".to_string())),
+                None => {
+                    let _ = tx.rollback().await;
+                    return Err(AppError::NotFound("upload not found".to_string()));
+                }
             };
             sqlx::query("DELETE FROM media_files WHERE id = ?")
                 .bind(id)
-                .execute(pool)
+                .execute(&mut *tx)
                 .await?;
+            tx.commit().await?;
             Some(path)
         }
     };
