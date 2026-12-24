@@ -15,6 +15,7 @@ export interface AppOptions {
 export function createApp(db: Db, options: AppOptions): express.Express {
   const app = express();
   app.disable('x-powered-by');
+  app.disable('etag');
 
   // Uploads must see the raw request stream for any content type, so mount
   // them before the JSON body parser.

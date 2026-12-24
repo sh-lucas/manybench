@@ -61,6 +61,7 @@ impl DbPool {
                 let write = SqlitePoolOptions::new()
                     .max_connections(1)
                     .acquire_timeout(Duration::from_secs(30))
+                    .test_before_acquire(false)
                     .connect_with(write_opts)
                     .await?;
 
@@ -75,6 +76,7 @@ impl DbPool {
                 let read = SqlitePoolOptions::new()
                     .max_connections(config.sqlite_read_conns)
                     .acquire_timeout(Duration::from_secs(30))
+                    .test_before_acquire(false)
                     .connect_with(read_opts)
                     .await?;
 
@@ -82,10 +84,13 @@ impl DbPool {
                     && config.sqlite_checkpoint_interval_ms > 0
                 {
                     let ckpt_opts = SqliteConnectOptions::from_str(&config.database_url)?
-                        .busy_timeout(Duration::from_secs(5));
+                        .synchronous(sync_mode)
+                        .busy_timeout(Duration::from_secs(5))
+                        .pragma("journal_size_limit", "67108864");
                     let ckpt_pool = SqlitePoolOptions::new()
                         .max_connections(1)
                         .acquire_timeout(Duration::from_secs(30))
+                        .test_before_acquire(false)
                         .connect_with(ckpt_opts)
                         .await?;
                     let interval_ms = config.sqlite_checkpoint_interval_ms;
@@ -130,6 +135,7 @@ impl DbPool {
                 let pool = PgPoolOptions::new()
                     .max_connections(config.db_max_conns)
                     .acquire_timeout(Duration::from_secs(30))
+                    .test_before_acquire(false)
                     .connect_with(opts)
                     .await?;
                 Ok(DbPool::Postgres(pool))
@@ -145,6 +151,7 @@ impl DbPool {
                 let pool = MySqlPoolOptions::new()
                     .max_connections(config.db_max_conns)
                     .acquire_timeout(Duration::from_secs(30))
+                    .test_before_acquire(false)
                     .connect_with(opts)
                     .await?;
                 Ok(DbPool::MySql(pool))

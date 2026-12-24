@@ -1,9 +1,7 @@
 import { Controller, Get, Query, Res } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { ExportsService } from './exports.service';
 
-@ApiTags('exports')
 @Controller('api/exports')
 export class ExportsController {
   constructor(private readonly exportsService: ExportsService) {}

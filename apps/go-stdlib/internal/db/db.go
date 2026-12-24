@@ -90,6 +90,9 @@ type DB struct {
 	checkpointStop chan struct{}
 	checkpointWG   sync.WaitGroup
 	checkpointOnce sync.Once
+	sqlitePath     string
+	sqliteDirPath  string
+	sqliteSyncMode string
 }
 
 // QueryRead executes a read query, using a cached prepared statement for SQLite.
@@ -141,7 +144,7 @@ func (d *DB) ExecWrite(ctx context.Context, query string, args ...any) (sql.Resu
 }
 
 const (
-	defaultSQLiteReaderMaxConns = 8
+	defaultSQLiteReaderMaxConns = 4
 	defaultSQLiteCacheKB        = 16000
 	defaultSQLiteSyncMode       = "NORMAL"
 	defaultMaxConns             = 50
@@ -180,6 +183,16 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 	if err := d.migrate(ctx); err != nil {
 		_ = d.Close()
 		return nil, fmt.Errorf("schema migration: %w", err)
+	}
+
+	if driver == "sqlite" {
+		if err := d.startCheckpointer(ctx, opts.CheckpointIntervalMs); err != nil {
+			_ = d.Close()
+			return nil, err
+		}
+		if opts.BatchTx {
+			d.Batcher = NewWriteBatcher(d.Writer, opts.BatchMaxSize, opts.BatchMaxWait)
+		}
 	}
 	return d, nil
 }
@@ -267,33 +280,37 @@ func openSQLite(ctx context.Context, opts Options) (*DB, error) {
 		return nil, fmt.Errorf("ping sqlite reader: %w", err)
 	}
 
-	d := &DB{Driver: "sqlite", Writer: writer, Reader: reader}
-	if opts.CheckpointIntervalMs > 0 && pathForDir != ":memory:" {
-		cpDSN := sqliteCheckpointerDSN(path)
-		cpDB, err := sql.Open("sqlite", cpDSN)
-		if err != nil {
-			_ = reader.Close()
-			_ = writer.Close()
-			return nil, fmt.Errorf("open sqlite checkpointer: %w", err)
-		}
-		cpDB.SetMaxOpenConns(1)
-		cpDB.SetMaxIdleConns(1)
-		if err := cpDB.PingContext(ctx); err != nil {
-			_ = cpDB.Close()
-			_ = reader.Close()
-			_ = writer.Close()
-			return nil, fmt.Errorf("ping sqlite checkpointer: %w", err)
-		}
-		d.checkpointDB = cpDB
-		d.checkpointStop = make(chan struct{})
-		interval := time.Duration(opts.CheckpointIntervalMs) * time.Millisecond
-		d.checkpointWG.Add(1)
-		go d.runCheckpointer(interval)
+	return &DB{
+		Driver:         "sqlite",
+		Writer:         writer,
+		Reader:         reader,
+		sqlitePath:     path,
+		sqliteDirPath:  pathForDir,
+		sqliteSyncMode: syncMode,
+	}, nil
+}
+
+func (d *DB) startCheckpointer(ctx context.Context, intervalMs int) error {
+	if intervalMs <= 0 || d.sqliteDirPath == ":memory:" {
+		return nil
 	}
-	if opts.BatchTx {
-		d.Batcher = NewWriteBatcher(writer, opts.BatchMaxSize, opts.BatchMaxWait)
+	cpDSN := sqliteCheckpointerDSN(d.sqlitePath, normalizeSQLiteSyncMode(d.sqliteSyncMode))
+	cpDB, err := sql.Open("sqlite", cpDSN)
+	if err != nil {
+		return fmt.Errorf("open sqlite checkpointer: %w", err)
 	}
-	return d, nil
+	cpDB.SetMaxOpenConns(1)
+	cpDB.SetMaxIdleConns(1)
+	if err := cpDB.PingContext(ctx); err != nil {
+		_ = cpDB.Close()
+		return fmt.Errorf("ping sqlite checkpointer: %w", err)
+	}
+	d.checkpointDB = cpDB
+	d.checkpointStop = make(chan struct{})
+	interval := time.Duration(intervalMs) * time.Millisecond
+	d.checkpointWG.Add(1)
+	go d.runCheckpointer(interval)
+	return nil
 }
 
 func (d *DB) runCheckpointer(interval time.Duration) {
@@ -357,13 +374,15 @@ func sqliteDSN(path string, immediateTx bool, syncMode string, cacheKB int) stri
 	return base + "?" + q.Encode()
 }
 
-func sqliteCheckpointerDSN(path string) string {
+func sqliteCheckpointerDSN(path, syncMode string) string {
 	base, rawQuery, _ := strings.Cut(path, "?")
 	q, err := url.ParseQuery(rawQuery)
 	if err != nil {
 		q = url.Values{}
 	}
 	q.Add("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", "synchronous("+syncMode+")")
+	q.Add("_pragma", fmt.Sprintf("journal_size_limit(%d)", sqliteWALSizeLimitBytes))
 	return base + "?" + q.Encode()
 }
 
@@ -373,9 +392,6 @@ func postgresURLWithTLS(rawURL string, dbTLS bool) string {
 		return rawURL
 	}
 	q := u.Query()
-	if q.Get("sslmode") != "" {
-		return rawURL
-	}
 	if dbTLS {
 		q.Set("sslmode", "require")
 	} else {
@@ -431,12 +447,10 @@ func mysqlURLToDSN(raw string, dbTLS bool) (string, error) {
 		cfg.ParseTime = true
 		cfg.Loc = time.UTC
 		cfg.InterpolateParams = true
-		if cfg.TLSConfig == "" {
-			if dbTLS {
-				cfg.TLSConfig = "skip-verify"
-			} else {
-				cfg.TLSConfig = "false"
-			}
+		if dbTLS {
+			cfg.TLSConfig = "skip-verify"
+		} else {
+			cfg.TLSConfig = "false"
 		}
 		return cfg.FormatDSN(), nil
 	}
@@ -460,7 +474,6 @@ func mysqlURLToDSN(raw string, dbTLS bool) (string, error) {
 	cfg.ParseTime = true
 	cfg.Loc = time.UTC
 	cfg.InterpolateParams = true
-	hasTLS := false
 	if q := u.Query(); len(q) > 0 {
 		for k, vals := range q {
 			if len(vals) == 0 {
@@ -468,11 +481,8 @@ func mysqlURLToDSN(raw string, dbTLS bool) (string, error) {
 			}
 			v := vals[len(vals)-1]
 			switch k {
-			case "parseTime", "loc":
+			case "parseTime", "loc", "tls":
 				continue
-			case "tls":
-				cfg.TLSConfig = v
-				hasTLS = true
 			case "interpolateParams":
 				if b, err := strconv.ParseBool(v); err == nil {
 					cfg.InterpolateParams = b
@@ -485,12 +495,10 @@ func mysqlURLToDSN(raw string, dbTLS bool) (string, error) {
 			}
 		}
 	}
-	if !hasTLS {
-		if dbTLS {
-			cfg.TLSConfig = "skip-verify"
-		} else {
-			cfg.TLSConfig = "false"
-		}
+	if dbTLS {
+		cfg.TLSConfig = "skip-verify"
+	} else {
+		cfg.TLSConfig = "false"
 	}
 	return cfg.FormatDSN(), nil
 }

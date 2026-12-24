@@ -29,6 +29,20 @@ function normalizePgUrlAndSsl(
   }
 }
 
+function normalizeMysqlUrl(rawUrl: string, dbTls: boolean): string {
+  try {
+    const u = new URL(rawUrl);
+    if (!dbTls) {
+      u.searchParams.delete('ssl');
+      u.searchParams.delete('ssl-mode');
+      u.searchParams.delete('sslmode');
+    }
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 function buildTypeOrmOptions(config: AppConfig): TypeOrmModuleOptions {
   if (config.dbDriver === 'sqlite') {
     const dbPath = resolveSqlitePath(config.databaseUrl);
@@ -62,13 +76,15 @@ function buildTypeOrmOptions(config: AppConfig): TypeOrmModuleOptions {
 
   const extra: Record<string, unknown> = {
     connectionLimit: config.dbMaxConns,
+    timezone: 'Z',
   };
   if (config.dbTls) {
     extra.ssl = { rejectUnauthorized: false };
   }
   return {
     type: 'mysql',
-    url: config.databaseUrl,
+    url: normalizeMysqlUrl(config.databaseUrl, config.dbTls),
+    timezone: 'Z',
     entities: ENTITIES,
     synchronize: false,
     logging: false,

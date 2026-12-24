@@ -130,8 +130,8 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 
 	var id int64
 	if s.db.Batcher != nil {
-		err := s.db.Batcher.Do(r.Context(), func(tx *sql.Tx) error {
-			return tx.QueryRowContext(r.Context(), sqlInsertProduct, args...).Scan(&id)
+		err := s.db.Batcher.Do(r.Context(), func(txCtx context.Context, tx *sql.Tx) error {
+			return tx.QueryRowContext(txCtx, sqlInsertProduct, args...).Scan(&id)
 		})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to create product")
@@ -183,10 +183,10 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		err error
 	)
 	if s.db.Batcher != nil {
-		err = s.db.Batcher.Do(r.Context(), func(tx *sql.Tx) error {
+		err = s.db.Batcher.Do(r.Context(), func(txCtx context.Context, tx *sql.Tx) error {
 			var scanErr error
 			p, scanErr = scanProduct(tx.QueryRowContext(
-				r.Context(), sqlUpdateProduct,
+				txCtx, sqlUpdateProduct,
 				in.Name, in.Description, in.PriceCents, in.Stock, in.Status, id,
 			))
 			return scanErr
@@ -223,8 +223,8 @@ func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {
 		err      error
 	)
 	if s.db.Batcher != nil {
-		err = s.db.Batcher.Do(r.Context(), func(tx *sql.Tx) error {
-			res, execErr := tx.ExecContext(r.Context(), sqlDeleteProduct, id)
+		err = s.db.Batcher.Do(r.Context(), func(txCtx context.Context, tx *sql.Tx) error {
+			res, execErr := tx.ExecContext(txCtx, sqlDeleteProduct, id)
 			if execErr != nil {
 				return execErr
 			}
@@ -319,7 +319,6 @@ func ftsTokens(q string) []string {
 func buildFTSQuery(tokens []string) string {
 	quoted := make([]string, 0, len(tokens))
 	for _, tok := range tokens {
-		tok = strings.ReplaceAll(tok, `"`, `""`)
 		quoted = append(quoted, `"`+tok+`"`)
 	}
 	return strings.Join(quoted, " ")

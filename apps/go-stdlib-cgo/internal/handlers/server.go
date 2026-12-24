@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
+	"os"
 	"strconv"
 	"time"
 
@@ -12,10 +14,11 @@ import (
 )
 
 type Server struct {
-	db         *db.DB
-	uploadDir  string
-	mockIOURL  string
-	httpClient *http.Client
+	db            *db.DB
+	uploadDir     string
+	mockIOBaseURL *url.URL
+	mockIOErr     error
+	httpClient    *http.Client
 }
 
 func New(database *db.DB, uploadDir, mockIOURL string) *Server {
@@ -24,6 +27,12 @@ func New(database *db.DB, uploadDir, mockIOURL string) *Server {
 	}
 	if mockIOURL == "" {
 		mockIOURL = "http://mock-io:8081/authorize"
+	}
+	_ = os.MkdirAll(uploadDir, 0o755)
+
+	parsedMockIO, mockIOErr := url.Parse(mockIOURL)
+	if mockIOErr == nil && (parsedMockIO.Scheme == "" || parsedMockIO.Host == "") {
+		mockIOErr = fmt.Errorf("invalid mock IO URL")
 	}
 
 	transport := &http.Transport{
@@ -38,13 +47,15 @@ func New(database *db.DB, uploadDir, mockIOURL string) *Server {
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   5 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
+		DisableCompression:    true,
 	}
 
 	return &Server{
-		db:         database,
-		uploadDir:  uploadDir,
-		mockIOURL:  mockIOURL,
-		httpClient: &http.Client{Transport: transport, Timeout: 30 * time.Second},
+		db:            database,
+		uploadDir:     uploadDir,
+		mockIOBaseURL: parsedMockIO,
+		mockIOErr:     mockIOErr,
+		httpClient:    &http.Client{Transport: transport, Timeout: 30 * time.Second},
 	}
 }
 

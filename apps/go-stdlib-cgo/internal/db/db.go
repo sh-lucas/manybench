@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/mattn/go-sqlite3"
@@ -56,7 +55,10 @@ const (
 	sqliteWALSizeLimitBytes     = 67108864
 )
 
-var driverSeq atomic.Uint64
+var (
+	driversMu         sync.Mutex
+	registeredDrivers = make(map[string]string)
+)
 
 type stmtCache struct {
 	mu    sync.RWMutex
@@ -107,10 +109,17 @@ func (d *DB) PrepareWrite(ctx context.Context, query string) (*sql.Stmt, error) 
 }
 
 func registerHookedDriver(pragmas []string) string {
-	name := fmt.Sprintf("sqlite3_mb_%d", driverSeq.Add(1))
+	key := strings.Join(pragmas, "\n")
+	driversMu.Lock()
+	defer driversMu.Unlock()
+	if name, ok := registeredDrivers[key]; ok {
+		return name
+	}
+	name := fmt.Sprintf("sqlite3_mb_%d", len(registeredDrivers)+1)
+	pragmasCopy := append([]string(nil), pragmas...)
 	sql.Register(name, &sqlite3.SQLiteDriver{
 		ConnectHook: func(conn *sqlite3.SQLiteConn) error {
-			for _, p := range pragmas {
+			for _, p := range pragmasCopy {
 				if _, err := conn.Exec(p, nil); err != nil {
 					return fmt.Errorf("apply %s: %w", p, err)
 				}
@@ -118,6 +127,7 @@ func registerHookedDriver(pragmas []string) string {
 			return nil
 		},
 	})
+	registeredDrivers[key] = name
 	return name
 }
 
@@ -218,7 +228,11 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 	}
 
 	if opts.CheckpointIntervalMs > 0 && pathForDir != ":memory:" {
-		cpDriver := registerHookedDriver([]string{"PRAGMA busy_timeout = 5000;"})
+		cpDriver := registerHookedDriver([]string{
+			"PRAGMA busy_timeout = 5000;",
+			"PRAGMA synchronous = " + syncMode + ";",
+			fmt.Sprintf("PRAGMA journal_size_limit = %d;", sqliteWALSizeLimitBytes),
+		})
 		cpDB, err := sql.Open(cpDriver, sqliteDSN(path, false))
 		if err != nil {
 			_ = d.Close()

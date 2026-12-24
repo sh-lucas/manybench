@@ -75,16 +75,22 @@ export class OrdersService {
     }
 
     const bodyText = await response.text();
+    let parsed: { approved?: unknown; auth_code?: unknown } | undefined;
     try {
-      const parsed = JSON.parse(bodyText) as { auth_code?: unknown };
-      if (parsed && typeof parsed.auth_code === 'string' && parsed.auth_code.length > 0) {
-        return parsed.auth_code;
-      }
-      if (parsed && parsed.auth_code !== undefined) {
-        return String(parsed.auth_code);
-      }
+      parsed = JSON.parse(bodyText) as { approved?: unknown; auth_code?: unknown };
     } catch {
       // Non-JSON response fallback
+    }
+    if (parsed !== undefined) {
+      if (parsed?.approved === false) {
+        throw new BadGatewayException('Mock I/O did not authorize the order');
+      }
+      if (typeof parsed?.auth_code === 'string' && parsed.auth_code.length > 0) {
+        return parsed.auth_code;
+      }
+      if (parsed?.auth_code !== undefined) {
+        return String(parsed.auth_code);
+      }
     }
     return bodyText.trim() || 'ok';
   }
@@ -197,10 +203,11 @@ export class OrdersService {
       // Perform external I/O while the DB transaction and row lock remain open.
       const notes = await resolveNotes();
       const totalCents = priceCents * quantity;
-      const createdAt = formatDbTimestamp(this.config.dbDriver);
+      const now = new Date();
+      const createdAt = formatDbTimestamp(this.config.dbDriver, now);
 
       let orderId: number;
-      let finalCreatedAt = createdAt;
+      let finalCreatedAt = now.toISOString();
       if (isPostgres) {
         const inserted = (await queryRunner.query(
           `INSERT INTO orders (user_id, product_id, quantity, total_cents, status, notes, created_at)

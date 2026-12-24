@@ -44,7 +44,7 @@ fn product_from_row(row: &Row<'_>) -> rusqlite::Result<Product> {
 fn sanitize_fts5_query(raw: &str) -> String {
     raw.split(|c: char| !c.is_alphanumeric())
         .filter(|tok| !tok.is_empty())
-        .map(|tok| format!("\"{}\"", tok.replace('"', "\"\"")))
+        .map(|tok| format!("\"{tok}\""))
         .collect::<Vec<_>>()
         .join(" ")
 }

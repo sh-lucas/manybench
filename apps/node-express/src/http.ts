@@ -44,3 +44,12 @@ export function parseInteger(raw: unknown): number | null {
 export function nowIso(): string {
   return new Date().toISOString();
 }
+
+export function formatMysqlUtc(date: Date): string {
+  return date.toISOString().slice(0, 23).replace('T', ' ');
+}
+
+export function normalizeTimestamp(value: unknown): string {
+  if (value instanceof Date) return value.toISOString();
+  return String(value ?? '');
+}

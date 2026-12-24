@@ -71,7 +71,10 @@ impl Config {
             .max(1);
 
         let sqlite_batch_tx = env::var("SQLITE_BATCH_TX")
-            .map(|v| v.eq_ignore_ascii_case("true"))
+            .map(|v| {
+                let v = v.trim();
+                v.eq_ignore_ascii_case("true") || v == "1"
+            })
             .unwrap_or(false);
         let sqlite_batch_max_size = env::var("SQLITE_BATCH_MAX_SIZE")
             .ok()

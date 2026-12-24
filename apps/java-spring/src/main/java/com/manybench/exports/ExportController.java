@@ -22,7 +22,7 @@ public class ExportController {
     @GetMapping("/orders.csv")
     public ResponseEntity<StreamingResponseBody> exportOrders(
             @RequestParam(name = "limit", defaultValue = "50000") int limit) {
-        int safeLimit = Math.min(Math.max(limit, 0), 100000);
+        int safeLimit = Math.min(Math.max(limit, 1), 100000);
         StreamingResponseBody body = outputStream -> service.streamOrdersCsv(safeLimit, outputStream);
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType("text/csv; charset=utf-8"))

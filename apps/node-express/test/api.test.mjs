@@ -51,10 +51,16 @@ test('manybench node-express API (sqlite)', async (t) => {
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
 
+  let mockIoStatus = 200;
   const mockIo = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const delayMs = Number.parseInt(url.searchParams.get('delay_ms') ?? '25', 10);
     setTimeout(() => {
+      if (mockIoStatus !== 200) {
+        res.writeHead(mockIoStatus, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'mock io failure' }));
+        return;
+      }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ approved: true, auth_code: 'AUTH-00000001' }));
     }, Number.isFinite(delayMs) ? delayMs : 25);
@@ -131,6 +137,7 @@ test('manybench node-express API (sqlite)', async (t) => {
   await t.test('GET /health', async () => {
     const { res, json } = await jsonReq('GET', '/health');
     assert.equal(res.status, 200);
+    assert.equal(res.headers.get('etag'), null);
     assert.deepEqual(json, { status: 'ok', stack: 'node-express', db: 'sqlite' });
   });
 
@@ -191,6 +198,26 @@ test('manybench node-express API (sqlite)', async (t) => {
     assert.equal(del.text, '');
     const gone = await jsonReq('GET', `/api/products/${temp.json.id}`);
     assert.equal(gone.res.status, 404);
+    const negPrice = await jsonReq('POST', '/api/products', {
+      category_id: 1,
+      sku: 'SKU-NEG-PRICE',
+      name: 'Negative Price',
+      description: 'Should fail validation',
+      price_cents: -100,
+      stock: 10,
+      status: 'active',
+    });
+    assert.equal(negPrice.res.status, 400);
+
+    const negPricePut = await jsonReq('PUT', `/api/products/${productId}`, {
+      name: 'Quantum Mechanical Keyboard v2',
+      description: 'Negative price update',
+      price_cents: -1,
+      stock: 80,
+      status: 'active',
+    });
+    assert.equal(negPricePut.res.status, 400);
+
     const delMissing = await jsonReq('DELETE', '/api/products/99999');
     assert.equal(delMissing.res.status, 404);
   });
@@ -367,5 +394,87 @@ test('manybench node-express API (sqlite)', async (t) => {
     }
     const after = await jsonReq('GET', `/api/products/${productId}`);
     assert.equal(after.json.stock, before.json.stock - 6);
+  });
+
+  await t.test('GET /api/reports/analytics aggregates by category', async () => {
+    const result = await jsonReq(
+      'GET',
+      '/api/reports/analytics?region=us-east&status=confirmed',
+    );
+    assert.equal(result.res.status, 200, result.text);
+    assert.equal(result.json.region, 'us-east');
+    assert.equal(result.json.status, 'confirmed');
+    assert.equal(result.json.count, result.json.categories.length);
+    assert.equal(result.json.categories.length, 1);
+    const cat = result.json.categories[0];
+    assert.equal(cat.category_id, 1);
+    assert.equal(cat.category_slug, 'electronics');
+    assert.equal(cat.category_name, 'Electronics');
+    assert.ok(cat.order_count >= 8);
+    assert.ok(cat.total_units >= 9);
+    assert.equal(cat.total_revenue_cents, cat.total_units * 3000);
+    assert.equal(cat.unique_buyers, 1);
+    assert.ok(Number.isInteger(cat.avg_order_cents));
+  });
+
+  await t.test('GET /api/reports/top-products ranks products with window functions', async () => {
+    const result = await jsonReq('GET', '/api/reports/top-products?tier=pro&limit=20');
+    assert.equal(result.res.status, 200, result.text);
+    assert.equal(result.json.tier, 'pro');
+    assert.equal(result.json.limit, 20);
+    assert.equal(result.json.count, result.json.items.length);
+    assert.equal(result.json.items.length, 1);
+    const item = result.json.items[0];
+    assert.equal(item.product_id, productId);
+    assert.equal(item.product_sku, 'SKU-TEST-1');
+    assert.equal(item.category_id, 1);
+    assert.equal(item.category_slug, 'electronics');
+    assert.equal(item.category_rank, 1);
+    assert.equal(item.category_share_pct, 100);
+    assert.ok(item.order_count >= 8);
+  });
+
+  await t.test('POST /api/uploads rejects payloads > 10MB with 413', async () => {
+    const oversized = Buffer.alloc(10 * 1024 * 1024 + 1024, 1);
+    const res = await fetch(`${baseUrl}/api/uploads`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/octet-stream',
+        'x-filename': 'too-big.bin',
+      },
+      body: oversized,
+    });
+    assert.equal(res.status, 413);
+    assert.equal(readdirSync(uploadDir).length, 0);
+  });
+
+  await t.test('POST /api/orders/with-io rolls back when mock-io returns HTTP 500', async () => {
+    const beforeProduct = await jsonReq('GET', `/api/products/${productId}`);
+    const beforeCsv = await fetch(`${baseUrl}/api/exports/orders.csv?limit=100`).then((r) =>
+      r.text(),
+    );
+    const beforeOrderLines = beforeCsv.trimEnd().split('\n').length;
+
+    mockIoStatus = 500;
+    try {
+      const failed = await jsonReq('POST', '/api/orders/with-io', {
+        user_id: 1,
+        product_id: productId,
+        quantity: 3,
+        delay_ms: 10,
+      });
+      assert.equal(failed.res.status, 502, failed.text);
+    } finally {
+      mockIoStatus = 200;
+    }
+
+    const afterProduct = await jsonReq('GET', `/api/products/${productId}`);
+    assert.equal(afterProduct.json.stock, beforeProduct.json.stock);
+
+    const afterCsv = await fetch(`${baseUrl}/api/exports/orders.csv?limit=100`).then((r) =>
+      r.text(),
+    );
+    const afterOrderLines = afterCsv.trimEnd().split('\n').length;
+    assert.equal(afterOrderLines, beforeOrderLines);
   });
 });

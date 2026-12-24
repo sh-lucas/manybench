@@ -1,6 +1,12 @@
 import { Router } from 'express';
 import type { Db, Tx } from '../db.js';
-import { httpError, nowIso, parseInteger } from '../http.js';
+import {
+  formatMysqlUtc,
+  httpError,
+  normalizeTimestamp,
+  nowIso,
+  parseInteger,
+} from '../http.js';
 
 interface ProductLockRow {
   price_cents: number;
@@ -28,9 +34,10 @@ interface OrderInput {
 
 async function insertOrder(db: Db, tx: Tx, input: OrderInput): Promise<OrderRow> {
   const totalCents = input.productPriceCents * input.quantity;
-  const createdAt = nowIso();
   let id: number;
+  let createdAt: string;
   if (db.driver === 'sqlite') {
+    createdAt = nowIso();
     id = await tx.insert(
       'INSERT INTO orders (user_id, product_id, quantity, total_cents, status, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [
@@ -43,10 +50,28 @@ async function insertOrder(db: Db, tx: Tx, input: OrderInput): Promise<OrderRow>
         createdAt,
       ],
     );
-  } else {
-    id = await tx.insert(
-      'INSERT INTO orders (user_id, product_id, quantity, total_cents, status, notes) VALUES (?, ?, ?, ?, ?, ?)',
+  } else if (db.driver === 'postgres') {
+    const inserted = await tx.get<{ id: number; created_at: Date | string }>(
+      'INSERT INTO orders (user_id, product_id, quantity, total_cents, status, notes) VALUES (?, ?, ?, ?, ?, ?) RETURNING id, created_at',
       [input.userId, input.productId, input.quantity, totalCents, 'confirmed', input.notes],
+    );
+    if (!inserted) throw new Error('Failed to insert order');
+    id = Number(inserted.id);
+    createdAt = normalizeTimestamp(inserted.created_at);
+  } else {
+    const now = new Date();
+    createdAt = now.toISOString();
+    id = await tx.insert(
+      'INSERT INTO orders (user_id, product_id, quantity, total_cents, status, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [
+        input.userId,
+        input.productId,
+        input.quantity,
+        totalCents,
+        'confirmed',
+        input.notes,
+        formatMysqlUtc(now),
+      ],
     );
   }
   return {

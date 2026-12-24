@@ -38,8 +38,12 @@ function parseSqliteSyncMode(raw: string | undefined): SqliteSyncMode {
   return (raw ?? '').trim().toUpperCase() === 'FULL' ? 'FULL' : 'NORMAL';
 }
 
+function stringEnv(raw: string | undefined, fallback: string): string {
+  return raw !== undefined && raw.trim() !== '' ? raw : fallback;
+}
+
 function parseDbDriver(raw: string | undefined): DbDriver {
-  const value = (raw ?? 'sqlite').trim().toLowerCase();
+  const value = stringEnv(raw, 'sqlite').trim().toLowerCase();
   if (value === 'sqlite' || value === 'postgres' || value === 'mysql') {
     return value;
   }
@@ -50,9 +54,9 @@ export function loadConfig(): AppConfig {
   return {
     port: parsePositiveInt(process.env.PORT, 8080),
     dbDriver: parseDbDriver(process.env.DB_DRIVER),
-    databaseUrl: process.env.DATABASE_URL ?? 'sqlite:///data/manybench.db',
-    uploadDir: process.env.UPLOAD_DIR ?? '/data/uploads',
-    mockIoUrl: process.env.MOCK_IO_URL ?? 'http://mock-io:8081/authorize',
+    databaseUrl: stringEnv(process.env.DATABASE_URL, 'sqlite:///data/manybench.db'),
+    uploadDir: stringEnv(process.env.UPLOAD_DIR, '/data/uploads'),
+    mockIoUrl: stringEnv(process.env.MOCK_IO_URL, 'http://mock-io:8081/authorize'),
     dbMaxConns: parsePositiveInt(process.env.DB_MAX_CONNS, 50),
     dbTls: parseBool(process.env.DB_TLS, false),
     sqliteSyncMode: parseSqliteSyncMode(process.env.SQLITE_SYNC_MODE),

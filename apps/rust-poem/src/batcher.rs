@@ -196,11 +196,18 @@ async fn execute_batch(pool: &SqlitePool, batch: &mut Vec<BatchOp>) {
 
     let mut outcomes = Vec::with_capacity(batch.len());
     let mut any_ok = false;
+    let mut aborted_err: Option<String> = None;
 
-    for op in batch.drain(..) {
+    let mut iter = batch.drain(..);
+    while let Some(op) = iter.next() {
         if let Err(e) = sqlx::query("SAVEPOINT mb_sp").execute(&mut *tx).await {
-            fail_op(op, &format!("savepoint: {e}"));
-            continue;
+            let msg = format!("savepoint failed: {e}");
+            fail_op(op, &msg);
+            for rest in iter.by_ref() {
+                fail_op(rest, &msg);
+            }
+            aborted_err = Some(msg);
+            break;
         }
 
         let outcome = run_op(&mut *tx, op).await;
@@ -209,25 +216,58 @@ async fn execute_batch(pool: &SqlitePool, batch: &mut Vec<BatchOp>) {
                 .execute(&mut *tx)
                 .await
             {
-                let _ = sqlx::query("ROLLBACK TO SAVEPOINT mb_sp")
+                let rb_err = match sqlx::query("ROLLBACK TO SAVEPOINT mb_sp")
                     .execute(&mut *tx)
-                    .await;
-                let _ = sqlx::query("RELEASE SAVEPOINT mb_sp")
-                    .execute(&mut *tx)
-                    .await;
+                    .await
+                {
+                    Ok(_) => sqlx::query("RELEASE SAVEPOINT mb_sp")
+                        .execute(&mut *tx)
+                        .await
+                        .err(),
+                    Err(rb_e) => Some(rb_e),
+                };
                 outcome.deliver_commit_err(&format!("release savepoint: {e}"));
+                if let Some(rb_e) = rb_err {
+                    let msg = format!("savepoint rollback failed after release error: {rb_e}");
+                    for rest in iter.by_ref() {
+                        fail_op(rest, &msg);
+                    }
+                    aborted_err = Some(msg);
+                    break;
+                }
                 continue;
             }
             any_ok = true;
+            outcomes.push(outcome);
         } else {
-            let _ = sqlx::query("ROLLBACK TO SAVEPOINT mb_sp")
+            let rb_err = match sqlx::query("ROLLBACK TO SAVEPOINT mb_sp")
                 .execute(&mut *tx)
-                .await;
-            let _ = sqlx::query("RELEASE SAVEPOINT mb_sp")
-                .execute(&mut *tx)
-                .await;
+                .await
+            {
+                Ok(_) => sqlx::query("RELEASE SAVEPOINT mb_sp")
+                    .execute(&mut *tx)
+                    .await
+                    .err(),
+                Err(rb_e) => Some(rb_e),
+            };
+            outcomes.push(outcome);
+            if let Some(rb_e) = rb_err {
+                let msg = format!("savepoint rollback failed: {rb_e}");
+                for rest in iter.by_ref() {
+                    fail_op(rest, &msg);
+                }
+                aborted_err = Some(msg);
+                break;
+            }
         }
-        outcomes.push(outcome);
+    }
+
+    if let Some(msg) = aborted_err {
+        let _ = tx.rollback().await;
+        for o in outcomes {
+            o.deliver_commit_err(&msg);
+        }
+        return;
     }
 
     if !any_ok {
@@ -319,15 +359,15 @@ async fn run_op(conn: &mut SqliteConnection, op: BatchOp) -> BatchOutcome {
             .map_err(AppError::from)
             .and_then(|opt| match opt {
                 Some(row) => Ok(Product {
-                    id: row.get("id"),
-                    category_id: row.get("category_id"),
-                    sku: row.get("sku"),
-                    name: row.get("name"),
-                    description: row.get("description"),
-                    price_cents: row.get("price_cents"),
-                    stock: row.get("stock"),
-                    status: row.get("status"),
-                    created_at: row.get("created_at"),
+                    id: row.try_get("id")?,
+                    category_id: row.try_get("category_id")?,
+                    sku: row.try_get("sku")?,
+                    name: row.try_get("name")?,
+                    description: row.try_get("description")?,
+                    price_cents: row.try_get("price_cents")?,
+                    stock: row.try_get("stock")?,
+                    status: row.try_get("status")?,
+                    created_at: row.try_get("created_at")?,
                 }),
                 None => Err(AppError::NotFound("product not found".to_string())),
             });
@@ -365,8 +405,8 @@ async fn run_create_order(
         .await?
         .ok_or_else(|| AppError::NotFound("product not found".to_string()))?;
 
-    let price_cents: i32 = row.get("price_cents");
-    let stock: i32 = row.get("stock");
+    let price_cents: i32 = row.try_get("price_cents")?;
+    let stock: i32 = row.try_get("stock")?;
     if stock < req.quantity {
         return Err(AppError::Conflict("insufficient stock".to_string()));
     }

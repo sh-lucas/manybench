@@ -26,6 +26,7 @@ async function main(): Promise<void> {
         process.exit(0);
       }
     });
+    server.closeIdleConnections?.();
     setTimeout(() => process.exit(1), 10_000).unref();
   };
 

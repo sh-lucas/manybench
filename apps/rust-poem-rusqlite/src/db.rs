@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
-use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 
 use crate::batcher::SqliteWriteBatcher;
 use crate::config::Config;
@@ -91,15 +91,43 @@ impl ReadPool {
     }
 }
 
+struct WriterSlot {
+    conn: Connection,
+    dirty_tx: bool,
+}
+
+struct DirtyGuard<'a> {
+    slot: &'a mut WriterSlot,
+    active: bool,
+}
+
+impl Drop for DirtyGuard<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            self.slot.dirty_tx = true;
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct WriteLock {
-    conn: Arc<AsyncMutex<Option<Connection>>>,
+    gate: Arc<AsyncMutex<()>>,
+    slot: Arc<StdMutex<WriterSlot>>,
+}
+
+pub struct WriteSession {
+    slot: Arc<StdMutex<WriterSlot>>,
+    permit: Option<OwnedMutexGuard<()>>,
 }
 
 impl WriteLock {
     pub fn new(conn: Connection) -> Self {
         Self {
-            conn: Arc::new(AsyncMutex::new(Some(conn))),
+            gate: Arc::new(AsyncMutex::new(())),
+            slot: Arc::new(StdMutex::new(WriterSlot {
+                conn,
+                dirty_tx: false,
+            })),
         }
     }
 
@@ -108,26 +136,109 @@ impl WriteLock {
         F: FnOnce(&mut Connection) -> Result<T, AppError> + Send + 'static,
         T: Send + 'static,
     {
-        let mut guard = self.conn.lock().await;
-        let mut conn = guard
-            .take()
-            .ok_or_else(|| AppError::Internal("writer connection missing".to_string()))?;
-        let res = tokio::task::spawn_blocking(move || {
-            let out = f(&mut conn);
-            (conn, out)
-        })
-        .await;
-        match res {
-            Ok((conn, out)) => {
-                *guard = Some(conn);
-                out
+        let permit = self.gate.clone().lock_owned().await;
+        let slot_arc = self.slot.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let mut slot = slot_arc
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if slot.dirty_tx {
+                let _ = slot.conn.execute_batch("ROLLBACK");
+                slot.dirty_tx = false;
             }
-            Err(e) => Err(AppError::Internal(format!("blocking write task failed: {e}"))),
-        }
+            let mut guard = DirtyGuard {
+                slot: &mut *slot,
+                active: true,
+            };
+            let out = f(&mut guard.slot.conn);
+            guard.active = false;
+            out
+        })
+        .await
+        .map_err(|e| AppError::Internal(format!("blocking write task failed: {e}")))?
     }
 
-    pub async fn lock_guard(&self) -> tokio::sync::MutexGuard<'_, Option<Connection>> {
-        self.conn.lock().await
+    pub async fn begin_session(&self) -> WriteSession {
+        let permit = self.gate.clone().lock_owned().await;
+        WriteSession {
+            slot: self.slot.clone(),
+            permit: Some(permit),
+        }
+    }
+}
+
+impl WriteSession {
+    pub async fn run_step<F, T>(
+        &mut self,
+        expect_clean: bool,
+        leave_dirty_on_ok: bool,
+        f: F,
+    ) -> Result<T, AppError>
+    where
+        F: FnOnce(&mut Connection) -> Result<T, AppError> + Send + 'static,
+        T: Send + 'static,
+    {
+        let permit = self
+            .permit
+            .take()
+            .ok_or_else(|| AppError::Internal("write session closed".to_string()))?;
+        let slot_arc = self.slot.clone();
+
+        let (permit, out) = tokio::task::spawn_blocking(move || {
+            let res = {
+                let mut slot = slot_arc
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if expect_clean && slot.dirty_tx {
+                    let _ = slot.conn.execute_batch("ROLLBACK");
+                    slot.dirty_tx = false;
+                }
+                // Assume dirty until this step completes cleanly without leaving a TX open.
+                slot.dirty_tx = true;
+                let out = f(&mut slot.conn);
+                match &out {
+                    Ok(_) if leave_dirty_on_ok => {
+                        slot.dirty_tx = true;
+                    }
+                    Ok(_) => {
+                        slot.dirty_tx = false;
+                    }
+                    Err(_) => {
+                        let _ = slot.conn.execute_batch("ROLLBACK");
+                        slot.dirty_tx = false;
+                    }
+                }
+                out
+            };
+            (permit, res)
+        })
+        .await
+        .map_err(|e| AppError::Internal(format!("blocking write step failed: {e}")))?;
+
+        self.permit = Some(permit);
+        out
+    }
+
+    pub async fn rollback(&mut self) {
+        let Some(permit) = self.permit.take() else {
+            return;
+        };
+        let slot_arc = self.slot.clone();
+        if let Ok(permit) = tokio::task::spawn_blocking(move || {
+            {
+                let mut slot = slot_arc
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let _ = slot.conn.execute_batch("ROLLBACK");
+                slot.dirty_tx = false;
+            }
+            permit
+        })
+        .await
+        {
+            self.permit = Some(permit);
+        }
     }
 }
 
@@ -218,6 +329,7 @@ impl DbPool {
 
         if db_path != ":memory:" && config.sqlite_checkpoint_interval_ms > 0 {
             let ckpt_path = db_path.clone();
+            let sync_mode = config.sqlite_sync_mode.clone();
             let interval = Duration::from_millis(config.sqlite_checkpoint_interval_ms);
             std::thread::Builder::new()
                 .name("sqlite-checkpointer".to_string())
@@ -226,7 +338,12 @@ impl DbPool {
                     let Ok(ckpt_conn) = Connection::open_with_flags(&ckpt_path, flags) else {
                         return;
                     };
-                    let _ = ckpt_conn.execute_batch("PRAGMA busy_timeout = 5000;");
+                    let _ = ckpt_conn.execute_batch(&format!(
+                        "PRAGMA busy_timeout = 5000;
+                         PRAGMA synchronous = {};
+                         PRAGMA journal_size_limit = 67108864;",
+                        sync_mode
+                    ));
                     loop {
                         std::thread::sleep(interval);
                         let _ = ckpt_conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");

@@ -1,7 +1,6 @@
 package com.manybench.config;
 
-import org.springframework.boot.ApplicationArguments;
-import org.springframework.boot.ApplicationRunner;
+import org.springframework.beans.factory.InitializingBean;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 import org.springframework.jdbc.datasource.init.DatabasePopulatorUtils;
@@ -13,10 +12,11 @@ import javax.sql.DataSource;
 /**
  * Applies the canonical schema bundled with the application. Every statement in
  * the scripts uses CREATE ... IF NOT EXISTS, so running it on every boot is
- * idempotent.
+ * idempotent. Runs during bean initialization so DDL completes before the
+ * embedded web server starts accepting traffic on /health.
  */
 @Component
-public class SchemaInitializer implements ApplicationRunner {
+public class SchemaInitializer implements InitializingBean {
 
     private final DataSource dataSource;
     private final DatabaseSettings settings;
@@ -27,7 +27,7 @@ public class SchemaInitializer implements ApplicationRunner {
     }
 
     @Override
-    public void run(ApplicationArguments args) {
+    public void afterPropertiesSet() {
         String location = settings.driver().equals("mysql")
                 ? "schemas/mysql.sql"
                 : "schemas/postgres.sql";

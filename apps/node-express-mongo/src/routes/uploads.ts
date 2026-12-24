@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdirSync } from 'node:fs';
+import { unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import express, { Router } from 'express';
 import type { Document } from 'mongodb';
@@ -17,6 +18,7 @@ interface MediaFileDoc extends Document {
 }
 
 export function uploadsRouter(db: MongoDb, uploadDir: string): Router {
+  mkdirSync(uploadDir, { recursive: true });
   const router = Router();
   const rawBody = express.raw({ type: '*/*', limit: '10mb' });
   const mediaFiles = () => db.collection<MediaFileDoc>('media_files');
@@ -36,7 +38,6 @@ export function uploadsRouter(db: MongoDb, uploadDir: string): Router {
     const sizeBytes = body.length;
     const storagePath = join(uploadDir, `${randomUUID()}.bin`);
 
-    await mkdir(uploadDir, { recursive: true });
     await writeFile(storagePath, body);
 
     const id = await db.nextId('media_files');

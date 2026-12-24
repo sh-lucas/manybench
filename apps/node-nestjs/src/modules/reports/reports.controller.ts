@@ -1,5 +1,4 @@
 import { Controller, Get, Query } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
 import {
   ReportsService,
   type AnalyticsCategoryItem,
@@ -7,7 +6,6 @@ import {
   type TopProductItem,
 } from './reports.service';
 
-@ApiTags('reports')
 @Controller('api/reports')
 export class ReportsController {
   constructor(private readonly reportsService: ReportsService) {}

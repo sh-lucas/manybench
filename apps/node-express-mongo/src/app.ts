@@ -15,6 +15,7 @@ export interface AppOptions {
 export function createApp(db: MongoDb, options: AppOptions): express.Express {
   const app = express();
   app.disable('x-powered-by');
+  app.disable('etag');
 
   // Uploads consume the raw request stream for any content type.
   app.use('/api/uploads', uploadsRouter(db, options.uploadDir));

@@ -1,4 +1,4 @@
-import { IsInt, IsOptional, Max, Min } from 'class-validator';
+import { IsInt, IsOptional, Min } from 'class-validator';
 
 export class CreateOrderWithIoDto {
   @IsInt()
@@ -15,7 +15,5 @@ export class CreateOrderWithIoDto {
 
   @IsOptional()
   @IsInt()
-  @Min(0)
-  @Max(5000)
   delay_ms?: number;
 }

@@ -24,13 +24,14 @@ import (
 )
 
 type testEnv struct {
-	t         *testing.T
-	db        *db.DB
-	api       *httptest.Server
-	uploadDir string
-	mockURL   string
-	mockCalls atomic.Int32
-	lastDelay atomic.Int64
+	t          *testing.T
+	db         *db.DB
+	api        *httptest.Server
+	uploadDir  string
+	mockURL    string
+	mockStatus atomic.Int32
+	mockCalls  atomic.Int32
+	lastDelay  atomic.Int64
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -54,6 +55,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		db:        database,
 		uploadDir: filepath.Join(dir, "uploads"),
 	}
+	env.mockStatus.Store(http.StatusOK)
 
 	var authSeq atomic.Int64
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -62,6 +64,11 @@ func newTestEnv(t *testing.T) *testEnv {
 			return
 		}
 		env.mockCalls.Add(1)
+		if status := int(env.mockStatus.Load()); status != http.StatusOK {
+			w.WriteHeader(status)
+			fmt.Fprintf(w, `{"error":"mock failure"}`)
+			return
+		}
 		delay := 25
 		if raw := r.URL.Query().Get("delay_ms"); raw != "" {
 			if v, err := fmt.Sscanf(raw, "%d", &delay); err != nil || v != 1 {
@@ -712,6 +719,35 @@ func TestUploads(t *testing.T) {
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("expected delete to ignore missing file, got %d", resp.StatusCode)
 	}
+
+	// Oversize upload (> 10 MB) rejected with 413 (known Content-Length and streaming) and leaves no file behind.
+	oversize := bytes.Repeat([]byte{0xAA}, 10*1024*1024+1)
+	resp, _ = env.do("POST", "/api/uploads", oversize, map[string]string{
+		"Content-Type": "application/octet-stream",
+		"X-Filename":   "too-big.bin",
+	})
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize upload status=%d want 413", resp.StatusCode)
+	}
+	streamReq, err := http.NewRequest(http.MethodPost, env.api.URL+"/api/uploads", struct{ io.Reader }{bytes.NewReader(oversize)})
+	if err != nil {
+		t.Fatalf("new streaming request: %v", err)
+	}
+	streamReq.ContentLength = -1
+	streamReq.Header.Set("Content-Type", "application/octet-stream")
+	streamResp, err := http.DefaultClient.Do(streamReq)
+	if err != nil {
+		t.Fatalf("streaming oversize request: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, streamResp.Body)
+	streamResp.Body.Close()
+	if streamResp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("streaming oversize upload status=%d want 413", streamResp.StatusCode)
+	}
+	entries, _ = os.ReadDir(env.uploadDir)
+	if len(entries) != 0 {
+		t.Fatalf("expected no leftover file after oversize upload, got %v", entries)
+	}
 }
 
 func TestOrdersWithIO(t *testing.T) {
@@ -789,5 +825,23 @@ func TestOrdersWithIO(t *testing.T) {
 	}
 	if env.mockCalls.Load() != callsBefore {
 		t.Fatal("mock IO should not be called for missing product")
+	}
+
+	// Mock IO returning HTTP 500 must return 502 and roll back stock decrement.
+	_, beforeBody := env.do("GET", "/api/products/1", nil, nil)
+	stockBefore := decodeBody[handlers.Product](t, beforeBody).Stock
+
+	env.mockStatus.Store(http.StatusInternalServerError)
+	resp, _ = env.do("POST", "/api/orders/with-io",
+		[]byte(`{"user_id":1,"product_id":1,"quantity":2,"delay_ms":1}`),
+		map[string]string{"Content-Type": "application/json"},
+	)
+	env.mockStatus.Store(http.StatusOK)
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 on mock IO 500, got %d", resp.StatusCode)
+	}
+	_, afterBody := env.do("GET", "/api/products/1", nil, nil)
+	if stockAfter := decodeBody[handlers.Product](t, afterBody).Stock; stockAfter != stockBefore {
+		t.Fatalf("stock not restored after mock IO 500: before=%d after=%d", stockBefore, stockAfter)
 	}
 }

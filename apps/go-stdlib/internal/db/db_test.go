@@ -2,8 +2,13 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -156,11 +161,23 @@ func TestMySQLURLToDSN(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseDSN(explicit): %v", err)
 	}
-	if cfgExplicit.TLSConfig != "true" {
-		t.Fatalf("expected explicit tls=true preserved, got %q", cfgExplicit.TLSConfig)
+	if cfgExplicit.TLSConfig != "false" {
+		t.Fatalf("expected DB_TLS=false to override tls=true, got %q", cfgExplicit.TLSConfig)
 	}
 
-	rawDSN, err := mysqlURLToDSN("user:pass@tcp(mysql:3306)/manybench", true)
+	dsnOverrideTrue, err := mysqlURLToDSN("mysql://user:pass@mysql:3306/manybench?tls=false", true)
+	if err != nil {
+		t.Fatalf("mysqlURLToDSN(override true): %v", err)
+	}
+	cfgOT, err := mysql.ParseDSN(dsnOverrideTrue)
+	if err != nil {
+		t.Fatalf("ParseDSN(override true): %v", err)
+	}
+	if cfgOT.TLSConfig != "skip-verify" {
+		t.Fatalf("expected DB_TLS=true to override tls=false, got %q", cfgOT.TLSConfig)
+	}
+
+	rawDSN, err := mysqlURLToDSN("user:pass@tcp(mysql:3306)/manybench?tls=false", true)
 	if err != nil {
 		t.Fatalf("mysqlURLToDSN(raw): %v", err)
 	}
@@ -180,8 +197,163 @@ func TestPostgresURLWithTLS(t *testing.T) {
 	if got := postgresURLWithTLS("postgres://u:p@db:5432/mb", true); !strings.Contains(got, "sslmode=require") {
 		t.Fatalf("expected sslmode=require, got %s", got)
 	}
-	explicit := "postgres://u:p@db:5432/mb?sslmode=verify-full"
-	if got := postgresURLWithTLS(explicit, false); got != explicit {
-		t.Fatalf("expected explicit sslmode preserved, got %s", got)
+	if got := postgresURLWithTLS("postgres://u:p@db:5432/mb?sslmode=verify-full", false); !strings.Contains(got, "sslmode=disable") {
+		t.Fatalf("expected DB_TLS=false to override sslmode, got %s", got)
+	}
+	if got := postgresURLWithTLS("postgres://u:p@db:5432/mb?sslmode=disable", true); !strings.Contains(got, "sslmode=require") {
+		t.Fatalf("expected DB_TLS=true to override sslmode, got %s", got)
+	}
+}
+
+func TestWriteBatcherCloseDrainsQueuedItems(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "batch-close.db")
+	database, err := Open(ctx, Options{
+		Driver:       "sqlite",
+		URL:          "sqlite://" + dbPath,
+		BatchTx:      true,
+		BatchMaxSize: 4,
+		BatchMaxWait: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer database.Close()
+
+	if _, err := database.Writer.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS drain_test (id INTEGER PRIMARY KEY AUTOINCREMENT, val INTEGER)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+
+	const total = 20
+	var (
+		wg        sync.WaitGroup
+		succeeded atomic.Int32
+		enqueued  = make(chan struct{}, total)
+	)
+	for i := 0; i < total; i++ {
+		wg.Add(1)
+		go func(v int) {
+			defer wg.Done()
+			enqueued <- struct{}{}
+			err := database.Batcher.Do(ctx, func(txCtx context.Context, tx *sql.Tx) error {
+				_, execErr := tx.ExecContext(txCtx, `INSERT INTO drain_test (val) VALUES (?)`, v)
+				return execErr
+			})
+			if err == nil {
+				succeeded.Add(1)
+			} else if !errors.Is(err, errBatcherClosed) {
+				t.Errorf("unexpected error: %v", err)
+			}
+		}(i)
+	}
+
+	for i := 0; i < total; i++ {
+		<-enqueued
+	}
+	// Close immediately while items are queued/in-flight; every accepted item must drain without hanging.
+	doneClose := make(chan struct{})
+	go func() {
+		database.Batcher.Close()
+		close(doneClose)
+	}()
+
+	select {
+	case <-doneClose:
+	case <-time.After(5 * time.Second):
+		t.Fatal("WriteBatcher.Close() hung while draining")
+	}
+	wg.Wait()
+
+	// After Close(), new Do() calls must fail immediately with errBatcherClosed.
+	if err := database.Batcher.Do(ctx, func(txCtx context.Context, tx *sql.Tx) error { return nil }); !errors.Is(err, errBatcherClosed) {
+		t.Fatalf("Do after Close got err=%v, want errBatcherClosed", err)
+	}
+
+	var rows int
+	if err := database.Reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM drain_test`).Scan(&rows); err != nil {
+		t.Fatalf("count rows: %v", err)
+	}
+	if rows != int(succeeded.Load()) {
+		t.Fatalf("db rows=%d != succeeded=%d", rows, succeeded.Load())
+	}
+}
+
+func TestWriteBatcherCancelledItemDoesNotCorruptSiblings(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "batch-cancel.db")
+	database, err := Open(ctx, Options{
+		Driver:       "sqlite",
+		URL:          "sqlite://" + dbPath,
+		BatchTx:      true,
+		BatchMaxSize: 8,
+		BatchMaxWait: 30 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer database.Close()
+
+	if _, err := database.Writer.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS cancel_test (name TEXT PRIMARY KEY)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+
+	// Gate so the mid-execution cancel item cancels its own ctx while executing inside the batch.
+	cancelCtx, cancelFn := context.WithCancel(ctx)
+	defer cancelFn()
+
+	var wg sync.WaitGroup
+	siblingErrs := make([]error, 4)
+
+	// Enqueue 2 healthy siblings, 1 item that cancels its ctx mid-callback, and 2 more healthy siblings.
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			siblingErrs[idx] = database.Batcher.Do(ctx, func(txCtx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(txCtx, `INSERT INTO cancel_test (name) VALUES (?)`, fmt.Sprintf("good-%d", idx))
+				return err
+			})
+		}(i)
+	}
+
+	wg.Add(1)
+	var midErr error
+	go func() {
+		defer wg.Done()
+		midErr = database.Batcher.Do(cancelCtx, func(txCtx context.Context, tx *sql.Tx) error {
+			// Simulate client disconnect right in the middle of SQL execution.
+			cancelFn()
+			_, err := tx.ExecContext(txCtx, `INSERT INTO cancel_test (name) VALUES ('mid-cancel')`)
+			return err
+		})
+	}()
+
+	for i := 2; i < 4; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			siblingErrs[idx] = database.Batcher.Do(ctx, func(txCtx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(txCtx, `INSERT INTO cancel_test (name) VALUES (?)`, fmt.Sprintf("good-%d", idx))
+				return err
+			})
+		}(i)
+	}
+
+	wg.Wait()
+
+	if !errors.Is(midErr, context.Canceled) && midErr != nil {
+		t.Fatalf("mid-cancel unexpected err: %v", midErr)
+	}
+	for i, err := range siblingErrs {
+		if err != nil {
+			t.Fatalf("sibling %d failed due to peer cancellation: %v", i, err)
+		}
+	}
+
+	for i := 0; i < 4; i++ {
+		var count int
+		if err := database.Reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM cancel_test WHERE name = ?`, fmt.Sprintf("good-%d", i)).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("expected good-%d committed, count=%d err=%v", i, count, err)
+		}
 	}
 }

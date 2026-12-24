@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import type { Db } from '../db.js';
 import {
+  formatMysqlUtc,
   httpError,
+  normalizeTimestamp,
   nowIso,
   parseId,
   parseInteger,
@@ -99,21 +101,38 @@ export function productsRouter(db: Db): Router {
     const status = typeof b.status === 'string' && b.status !== '' ? b.status : 'active';
 
     if (!sku || !name) throw httpError(400, 'sku and name are required');
-    if (categoryId === null || priceCents === null || stock === null || stock < 0) {
+    if (
+      categoryId === null ||
+      priceCents === null ||
+      priceCents < 0 ||
+      stock === null ||
+      stock < 0
+    ) {
       throw httpError(400, 'Invalid category_id, price_cents or stock');
     }
 
-    const createdAt = nowIso();
     let id: number;
+    let createdAt: string;
     if (db.driver === 'sqlite') {
+      createdAt = nowIso();
       id = await db.insert(
         'INSERT INTO products (category_id, sku, name, description, price_cents, stock, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         [categoryId, sku, name, description, priceCents, stock, status, createdAt],
       );
-    } else {
-      id = await db.insert(
-        'INSERT INTO products (category_id, sku, name, description, price_cents, stock, status) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    } else if (db.driver === 'postgres') {
+      const inserted = await db.executeGet<{ id: number; created_at: Date | string }>(
+        'INSERT INTO products (category_id, sku, name, description, price_cents, stock, status) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, created_at',
         [categoryId, sku, name, description, priceCents, stock, status],
+      );
+      if (!inserted) throw new Error('Failed to insert product');
+      id = Number(inserted.id);
+      createdAt = normalizeTimestamp(inserted.created_at);
+    } else {
+      const now = new Date();
+      createdAt = now.toISOString();
+      id = await db.insert(
+        'INSERT INTO products (category_id, sku, name, description, price_cents, stock, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [categoryId, sku, name, description, priceCents, stock, status, formatMysqlUtc(now)],
       );
     }
     res.status(201).json({
@@ -140,7 +159,7 @@ export function productsRouter(db: Db): Router {
     const stock = parseInteger(b.stock);
     const status = typeof b.status === 'string' && b.status !== '' ? b.status : 'active';
 
-    if (!name || priceCents === null || stock === null || stock < 0) {
+    if (!name || priceCents === null || priceCents < 0 || stock === null || stock < 0) {
       throw httpError(400, 'Invalid name, price_cents or stock');
     }
 

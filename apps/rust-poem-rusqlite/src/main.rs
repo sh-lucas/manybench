@@ -64,6 +64,7 @@ async fn shutdown_signal() {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
     let db = DbPool::connect(&config)?;
+    tokio::fs::create_dir_all(&config.upload_dir).await?;
     let http = build_http_client()?;
 
     let addr = format!("0.0.0.0:{}", config.port);
@@ -122,6 +123,7 @@ mod tests {
         std::fs::create_dir_all(&tmp_dir).unwrap();
         let db_path = tmp_dir.join("test.db");
         let upload_dir = tmp_dir.join("uploads");
+        std::fs::create_dir_all(&upload_dir).unwrap();
 
         let mock_base = spawn_http(Route::new().at("/authorize", get(mock_authorize))).await;
         let mock_io_url = format!("{mock_base}/authorize");

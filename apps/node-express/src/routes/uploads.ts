@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdirSync } from 'node:fs';
+import { unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import express, { Router } from 'express';
 import type { Db } from '../db.js';
@@ -16,6 +17,7 @@ interface MediaRow {
 }
 
 export function uploadsRouter(db: Db, uploadDir: string): Router {
+  mkdirSync(uploadDir, { recursive: true });
   const router = Router();
   const rawBody = express.raw({ type: '*/*', limit: '10mb' });
 
@@ -33,20 +35,24 @@ export function uploadsRouter(db: Db, uploadDir: string): Router {
     const sizeBytes = body.length;
     const storagePath = join(uploadDir, `${randomUUID()}.bin`);
 
-    await mkdir(uploadDir, { recursive: true });
     await writeFile(storagePath, body);
 
     let id: number;
-    if (db.driver === 'sqlite') {
-      id = await db.insert(
-        'INSERT INTO media_files (filename, content_type, size_bytes, sha256, storage_path, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-        [filename, contentType, sizeBytes, sha256, storagePath, nowIso()],
-      );
-    } else {
-      id = await db.insert(
-        'INSERT INTO media_files (filename, content_type, size_bytes, sha256, storage_path) VALUES (?, ?, ?, ?, ?)',
-        [filename, contentType, sizeBytes, sha256, storagePath],
-      );
+    try {
+      if (db.driver === 'sqlite') {
+        id = await db.insert(
+          'INSERT INTO media_files (filename, content_type, size_bytes, sha256, storage_path, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          [filename, contentType, sizeBytes, sha256, storagePath, nowIso()],
+        );
+      } else {
+        id = await db.insert(
+          'INSERT INTO media_files (filename, content_type, size_bytes, sha256, storage_path) VALUES (?, ?, ?, ?, ?)',
+          [filename, contentType, sizeBytes, sha256, storagePath],
+        );
+      }
+    } catch (err) {
+      await unlink(storagePath).catch(() => {});
+      throw err;
     }
 
     res.status(201).json({

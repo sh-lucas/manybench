@@ -26,16 +26,17 @@ DB_MODE="${5:-durable}"
 TOPOLOGY="${6:-sidecar}"
 
 IMAGE_OWNER="${IMAGE_OWNER:-sh-lucas}"
+IMAGE_TAG="${IMAGE_TAG:-latest}"
 KUBECTL="${KUBECTL:-k3s kubectl}"
 DB_MAX_CONNS="${DB_MAX_CONNS:-50}"
 SQLITE_CACHE_KB="${SQLITE_CACHE_KB:-16000}"
 SQLITE_CHECKPOINT_INTERVAL_MS="${SQLITE_CHECKPOINT_INTERVAL_MS:-5000}"
 SQLITE_READ_CONNS="${SQLITE_READ_CONNS:-4}"
 NETEM_DELAY="${NETEM_DELAY:-0.6ms}"
-NETEM_JITTER="${NETEM_JITTER:-0.05ms}"
+NETEM_JITTER="${NETEM_JITTER:-0ms}"
 
-IMAGE="ghcr.io/${IMAGE_OWNER}/manybench/${STACK}:latest"
-SEEDER_IMAGE="ghcr.io/${IMAGE_OWNER}/manybench/seeder:latest"
+IMAGE="ghcr.io/${IMAGE_OWNER}/manybench/${STACK}:${IMAGE_TAG}"
+SEEDER_IMAGE="ghcr.io/${IMAGE_OWNER}/manybench/seeder:${IMAGE_TAG}"
 
 if [ "$DB_DRIVER" = "sqlite" ] && [ "$TOPOLOGY" != "sidecar" ]; then
   echo "SQLite only supports topology=sidecar (in-process), got ${TOPOLOGY}" >&2
@@ -136,6 +137,11 @@ fi
 MYSQL_FLUSH_VAL="1"
 if [ "$DB_MODE" = "async" ]; then
   MYSQL_FLUSH_VAL="2"
+fi
+MYSQL_SSL_ARGS=""
+if [ "$DB_DRIVER" = "mysql" ] && [ "$DB_TLS" = "true" ]; then
+  MYSQL_SSL_ARGS="
+            - \"--require-secure-transport=ON\""
 fi
 
 case "$DB_DRIVER" in
@@ -256,7 +262,7 @@ ${res_block}
             - "--max-heap-table-size=16M"
             - "--temptable-max-ram=128M"
             - "--max-connections=150"
-            - "--innodb-flush-log-at-trx-commit=${MYSQL_FLUSH_VAL}"
+            - "--innodb-flush-log-at-trx-commit=${MYSQL_FLUSH_VAL}"${MYSQL_SSL_ARGS}
           env:
             - name: MYSQL_ROOT_PASSWORD
               value: manybenchroot
@@ -482,6 +488,11 @@ esac
 
 NETEM_INIT=""
 if [ "$TOPOLOGY" = "k8s-gke-sim" ]; then
+  if [ -z "$NETEM_JITTER" ] || [ "$NETEM_JITTER" = "0ms" ] || [ "$NETEM_JITTER" = "0" ]; then
+    NETEM_CMD="tc qdisc replace dev eth0 root netem delay ${NETEM_DELAY} limit 100000"
+  else
+    NETEM_CMD="tc qdisc replace dev eth0 root netem delay ${NETEM_DELAY} ${NETEM_JITTER} limit 100000"
+  fi
   NETEM_INIT=$(cat <<NETEOF
         - name: netem-delay
           image: alpine:3.21
@@ -493,10 +504,16 @@ if [ "$TOPOLOGY" = "k8s-gke-sim" ]; then
             - -c
             - |
               apk add --no-cache iproute2 >/dev/null
-              tc qdisc replace dev eth0 root netem delay ${NETEM_DELAY} ${NETEM_JITTER}
+              ${NETEM_CMD}
               tc qdisc show dev eth0
 NETEOF
 )
+fi
+
+DB_SVC_PUBLISH=""
+if [ "$DB_DRIVER" = "mongodb" ]; then
+  DB_SVC_PUBLISH="
+  publishNotReadyAddresses: true"
 fi
 
 DB_INIT_BLOCK=""
@@ -546,7 +563,7 @@ kind: Service
 metadata:
   name: manybench-db
   namespace: manybench
-spec:
+spec:${DB_SVC_PUBLISH}
   selector:
     app: manybench-db
   ports:

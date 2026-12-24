@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -27,10 +28,6 @@ func uniqueUploadID() string {
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength > maxUploadBytes {
 		writeError(w, http.StatusRequestEntityTooLarge, "upload exceeds 10 MB limit")
-		return
-	}
-	if err := os.MkdirAll(s.uploadDir, 0o755); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to create upload directory")
 		return
 	}
 
@@ -78,7 +75,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	var id int64
 	if s.db.Driver == "mysql" {
-		res, err := s.db.Writer.ExecContext(r.Context(), query, args...)
+		res, err := s.db.ExecWrite(r.Context(), query, args...)
 		if err != nil {
 			_ = os.Remove(storagePath)
 			writeError(w, http.StatusInternalServerError, "failed to save upload metadata")
@@ -91,7 +88,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		if err := s.db.Writer.QueryRowContext(r.Context(), query+" RETURNING id", args...).Scan(&id); err != nil {
+		row, err := s.db.QueryRowWrite(r.Context(), query+" RETURNING id", args...)
+		if err != nil || row.Scan(&id) != nil {
 			_ = os.Remove(storagePath)
 			writeError(w, http.StatusInternalServerError, "failed to save upload metadata")
 			return
@@ -114,37 +112,59 @@ func (s *Server) handleDeleteUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	selectQuery := fmt.Sprintf("SELECT storage_path FROM media_files WHERE id = %s", s.db.Placeholder(1))
 	var storagePath string
-	err := s.db.Reader.QueryRowContext(r.Context(), selectQuery, id).Scan(&storagePath)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "upload not found")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load upload")
-		return
+	if s.db.Driver == "mysql" {
+		selectQuery := fmt.Sprintf("SELECT storage_path FROM media_files WHERE id = %s", s.db.Placeholder(1))
+		row, err := s.db.QueryRowRead(r.Context(), selectQuery, id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load upload")
+			return
+		}
+		err = row.Scan(&storagePath)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "upload not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load upload")
+			return
+		}
+
+		deleteQuery := fmt.Sprintf("DELETE FROM media_files WHERE id = %s", s.db.Placeholder(1))
+		res, err := s.db.ExecWrite(r.Context(), deleteQuery, id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to delete upload")
+			return
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to delete upload")
+			return
+		}
+		if affected == 0 {
+			writeError(w, http.StatusNotFound, "upload not found")
+			return
+		}
+	} else {
+		deleteQuery := fmt.Sprintf("DELETE FROM media_files WHERE id = %s RETURNING storage_path", s.db.Placeholder(1))
+		row, err := s.db.QueryRowWrite(r.Context(), deleteQuery, id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to delete upload")
+			return
+		}
+		err = row.Scan(&storagePath)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "upload not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to delete upload")
+			return
+		}
 	}
 
 	if err := os.Remove(storagePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		writeError(w, http.StatusInternalServerError, "failed to remove upload file")
-		return
-	}
-
-	deleteQuery := fmt.Sprintf("DELETE FROM media_files WHERE id = %s", s.db.Placeholder(1))
-	res, err := s.db.Writer.ExecContext(r.Context(), deleteQuery, id)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete upload")
-		return
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete upload")
-		return
-	}
-	if affected == 0 {
-		writeError(w, http.StatusNotFound, "upload not found")
-		return
+		log.Printf("delete upload file %s: %v", storagePath, err)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -3,6 +3,8 @@ package com.manybench.products.dto;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.manybench.products.Product;
 
+import java.time.ZoneOffset;
+
 public record ProductResponse(
         @JsonProperty("id") Long id,
         @JsonProperty("category_id") Long categoryId,
@@ -25,7 +27,9 @@ public record ProductResponse(
                 product.getPriceCents(),
                 product.getStock(),
                 product.getStatus(),
-                product.getCreatedAt() == null ? null : product.getCreatedAt().toString()
+                product.getCreatedAt() == null
+                        ? null
+                        : product.getCreatedAt().toInstant(ZoneOffset.UTC).toString()
         );
     }
 }

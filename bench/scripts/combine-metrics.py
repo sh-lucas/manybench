@@ -63,14 +63,14 @@ def main():
 
     window_sec = (snap_a["timestamp_ns"] - snap_b["timestamp_ns"]) / 1e9
     load_dur = float(load.get("duration_sec") or 0.0)
-    if window_sec <= 0:
+    if window_sec <= 0 or (load_dur > 0 and window_sec < load_dur * 0.5):
         window_sec = load_dur if load_dur > 0 else 1.0
 
-    # Use loadgen's actual measured duration for avg_cores when SSH/polling
-    # overhead stretches window_sec significantly beyond the active run.
-    cores_denom_sec = load_dur if (load_dur > 0 and window_sec > load_dur * 1.05) else window_sec
+    # Use the exact cgroup snapshot interval continuously so avg_cores matches
+    # the [snap_b, snap_a] usage_usec delta without a discontinuous threshold cliff.
+    cores_denom_sec = window_sec
 
-    completed_reqs = int(load.get("success_reqs", 0) or load.get("total_reqs", 0) or 0)
+    completed_reqs = int(load.get("success_reqs", 0) or 0)
 
     if db_b_arg == "shared":
         api_b_c = (snap_b.get("containers") or {}).get("api") or snap_b.get("container")
@@ -99,7 +99,10 @@ def main():
     dt_busy = max(0, ha.get("busy_jiffies", 0) - hb.get("busy_jiffies", 0))
     vm_cpu_pct = round((dt_busy / dt_total) * 100.0, 2)
 
-    if completed_reqs > 0:
+    if completed_reqs > 0 and (
+        (api_m and api_m["cpu_usec_per_req"] is not None)
+        or (db_m and db_m["cpu_usec_per_req"] is not None)
+    ):
         total_cpu_us = 0.0
         if api_m and api_m["cpu_usec_per_req"] is not None:
             total_cpu_us += api_m["cpu_usec_per_req"]

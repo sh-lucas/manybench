@@ -2,10 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
+	"os/signal"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -63,7 +69,7 @@ func parseNonNegativeIntEnv(key string, fallback int) int {
 func loadConfig() config {
 	return config{
 		Port:                       envOr("PORT", "8080"),
-		Driver:                     envOr("DB_DRIVER", "sqlite"),
+		Driver:                     strings.ToLower(strings.TrimSpace(envOr("DB_DRIVER", "sqlite"))),
 		DatabaseURL:                envOr("DATABASE_URL", "sqlite:///data/manybench.db"),
 		UploadDir:                  envOr("UPLOAD_DIR", "/data/uploads"),
 		MockIOURL:                  envOr("MOCK_IO_URL", "http://mock-io:8081/authorize"),
@@ -77,15 +83,40 @@ func loadConfig() config {
 }
 
 func newApp(cfg config) (*App, error) {
-	app, err := openDatabases(cfg)
-	if err != nil {
-		return nil, err
+	cfg.Driver = strings.ToLower(strings.TrimSpace(cfg.Driver))
+	if cfg.Driver == "" {
+		cfg.Driver = "sqlite"
 	}
-	writePool := app.writeDB()
+	if cfg.UploadDir == "" {
+		cfg.UploadDir = "/data/uploads"
+	}
+	if cfg.MockIOURL == "" {
+		cfg.MockIOURL = "http://mock-io:8081/authorize"
+	}
+
+	parsedMockIO, err := url.Parse(cfg.MockIOURL)
+	if err != nil || parsedMockIO.Scheme == "" || parsedMockIO.Host == "" {
+		return nil, fmt.Errorf("invalid MOCK_IO_URL %q", cfg.MockIOURL)
+	}
+
+	if err := os.MkdirAll(cfg.UploadDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create upload dir: %w", err)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := applySchema(ctx, writePool, cfg.Driver); err != nil {
+
+	app, err := openDatabases(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := applySchema(ctx, app.writeDB(), app.driver); err != nil {
+		app.Close()
+		return nil, err
+	}
+
+	if err := app.startCheckpointer(ctx, cfg.SQLiteCheckpointIntervalMs); err != nil {
 		app.Close()
 		return nil, err
 	}
@@ -101,7 +132,7 @@ func newApp(cfg config) (*App, error) {
 		DisableCompression:    true,
 	}
 	app.uploadDir = cfg.UploadDir
-	app.mockIOURL = cfg.MockIOURL
+	app.mockIOURL = parsedMockIO
 	app.httpClient = &http.Client{Transport: transport, Timeout: 15 * time.Second}
 	return app, nil
 }
@@ -150,8 +181,21 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	log.Printf("go-gin stack listening on %s (db=%s)", srv.Addr, cfg.Driver)
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("server error: %v", err)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		log.Printf("go-gin stack listening on %s (db=%s)", srv.Addr, app.driver)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("server error: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer shutdownCancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("shutdown: %v", err)
 	}
 }

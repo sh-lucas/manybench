@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,7 @@ type BucketReport struct {
 	TotalReqs     int64   `json:"total_reqs"`
 	SuccessReqs   int64   `json:"success_reqs"`
 	ErrorReqs     int64   `json:"error_reqs"`
+	CancelledReqs int64   `json:"cancelled_reqs"`
 	RPS           float64 `json:"rps"`
 	SuccessRPS    float64 `json:"success_rps"`
 	LatencyMsMean float64 `json:"latency_ms_mean"`
@@ -40,6 +42,7 @@ type Report struct {
 	TotalReqs     int64                   `json:"total_reqs"`
 	SuccessReqs   int64                   `json:"success_reqs"`
 	ErrorReqs     int64                   `json:"error_reqs"`
+	CancelledReqs int64                   `json:"cancelled_reqs"`
 	StatusCounts  map[int]int64           `json:"status_counts"`
 	RPS           float64                 `json:"rps"`
 	SuccessRPS    float64                 `json:"success_rps"`
@@ -79,6 +82,8 @@ func main() {
 	csvLimit := flag.Int("csv-limit", 50000, "Row limit for csv_export")
 	uploadKB := flag.Int("upload-kb", 256, "Payload size in KB for image_upload")
 	ioDelayMs := flag.Int("io-delay-ms", 25, "Delay ms for io_in_tx")
+	beforeCmd := flag.String("before-cmd", "", "Optional sh -c command run after warmup and immediately before measurement")
+	afterCmd := flag.String("after-cmd", "", "Optional sh -c command run immediately after measurement ends")
 	outFile := flag.String("out", "", "Write JSON report to file")
 	flag.Parse()
 
@@ -126,8 +131,9 @@ func main() {
 				}
 			} else {
 				id := 1 + rng.Intn(10000)
-				body := fmt.Sprintf(`{"name":"Updated Product %d","description":"Updated wireless ergonomic product","price_cents":%d,"stock":1000000,"status":"active"}`,
-					id, 1000+rng.Intn(50000))
+				term := searchTerms[int(seq)%len(searchTerms)]
+				body := fmt.Sprintf(`{"name":"Updated Product %d v%d","description":"Updated %s benchmark product","price_cents":%d,"stock":1000000,"status":"active"}`,
+					id, seq, term, 1000+rng.Intn(50000))
 				req, err = http.NewRequest("PUT", fmt.Sprintf("%s/api/products/%d", *baseURL, id), bytes.NewBufferString(body))
 				if err == nil {
 					req.Header.Set("Content-Type", "application/json")
@@ -220,9 +226,11 @@ func main() {
 				}
 			default:
 				bucket = "update"
+				seq := writeCounter.Add(1)
 				id := 1 + rng.Intn(10000)
-				body := fmt.Sprintf(`{"name":"Updated Product %d","description":"Updated wireless ergonomic product","price_cents":%d,"stock":1000000,"status":"active"}`,
-					id, 1000+rng.Intn(50000))
+				term := searchTerms[int(seq)%len(searchTerms)]
+				body := fmt.Sprintf(`{"name":"Updated Product %d v%d","description":"Updated %s benchmark product","price_cents":%d,"stock":1000000,"status":"active"}`,
+					id, seq, term, 1000+rng.Intn(50000))
 				req, err = http.NewRequest("PUT", fmt.Sprintf("%s/api/products/%d", *baseURL, id), bytes.NewBufferString(body))
 				if err == nil {
 					req.Header.Set("Content-Type", "application/json")
@@ -245,10 +253,23 @@ func main() {
 		runPhase(*concurrency, *warmup, client, makeReq, false)
 	}
 
+	if err := runHook("before-cmd", *beforeCmd); err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+
 	// Measurement phase
 	start := time.Now()
 	stats := runPhase(*concurrency, *duration, client, makeReq, true)
 	elapsed := time.Since(start).Seconds()
+	if elapsed <= 0 {
+		elapsed = 1e-9
+	}
+
+	if err := runHook("after-cmd", *afterCmd); err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
 
 	sort.Float64s(stats.latenciesMs)
 	mean := 0.0
@@ -277,6 +298,7 @@ func main() {
 				TotalReqs:     b.total,
 				SuccessReqs:   b.success,
 				ErrorReqs:     b.errors,
+				CancelledReqs: b.cancelled,
 				RPS:           round2(float64(b.total) / elapsed),
 				SuccessRPS:    round2(float64(b.success) / elapsed),
 				LatencyMsMean: round3(bMean),
@@ -296,6 +318,7 @@ func main() {
 		TotalReqs:     stats.total,
 		SuccessReqs:   stats.success,
 		ErrorReqs:     stats.errors,
+		CancelledReqs: stats.cancelled,
 		StatusCounts:  stats.statusCounts,
 		RPS:           round2(float64(stats.total) / elapsed),
 		SuccessRPS:    round2(float64(stats.success) / elapsed),
@@ -325,7 +348,21 @@ type bucketStats struct {
 	total       int64
 	success     int64
 	errors      int64
+	cancelled   int64
 	latenciesMs []float64
+}
+
+func runHook(label, cmdStr string) error {
+	if cmdStr == "" {
+		return nil
+	}
+	cmd := exec.Command("sh", "-c", cmdStr)
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s failed: %w", label, err)
+	}
+	return nil
 }
 
 type phaseStats struct {
@@ -377,9 +414,12 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 				}
 				req, bucket, err := makeReq(rng)
 				if err != nil {
+					localTotal++
 					localErrors++
 					if bucket != "" {
-						getBucket(bucket).errors++
+						b := getBucket(bucket)
+						b.total++
+						b.errors++
 					}
 					if localErr == "" {
 						localErr = err.Error()
@@ -392,6 +432,9 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 				if err != nil {
 					if ctx.Err() != nil {
 						localCancelled++
+						if bucket != "" {
+							getBucket(bucket).cancelled++
+						}
 						break
 					}
 					localTotal++
@@ -411,6 +454,9 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 				dt := float64(time.Since(t0).Microseconds()) / 1000.0
 				if ctx.Err() != nil && readErr != nil {
 					localCancelled++
+					if bucket != "" {
+						getBucket(bucket).cancelled++
+					}
 					break
 				}
 				localTotal++
@@ -430,16 +476,18 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 					}
 				}
 				if collect {
-					localLat = append(localLat, dt)
+					if ok {
+						localLat = append(localLat, dt)
+					}
 					if bucket != "" {
 						b := getBucket(bucket)
 						b.total++
 						if ok {
 							b.success++
+							b.latenciesMs = append(b.latenciesMs, dt)
 						} else {
 							b.errors++
 						}
-						b.latenciesMs = append(b.latenciesMs, dt)
 					}
 				}
 			}
@@ -464,6 +512,7 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 					ab.total += lb.total
 					ab.success += lb.success
 					ab.errors += lb.errors
+					ab.cancelled += lb.cancelled
 					ab.latenciesMs = append(ab.latenciesMs, lb.latenciesMs...)
 				}
 				if agg.sampleErr == "" && localErr != "" {
@@ -474,7 +523,7 @@ func runPhase(concurrency int, dur time.Duration, client *http.Client, makeReq f
 		}(w)
 	}
 	wg.Wait()
-	if collect && agg.total == 0 && agg.cancelled > 0 {
+	if collect && agg.success == 0 && agg.cancelled > 0 {
 		agg.errors += agg.cancelled
 		if agg.sampleErr == "" {
 			agg.sampleErr = fmt.Sprintf("%d in-flight requests timed out before %.1fs window elapsed", agg.cancelled, dur.Seconds())

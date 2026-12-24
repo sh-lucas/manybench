@@ -32,7 +32,7 @@ public class ProductController {
 
     @GetMapping("/{id}")
     public ProductResponse get(@PathVariable("id") Long id) {
-        return ProductResponse.from(service.getById(id));
+        return service.getById(id);
     }
 
     @GetMapping
@@ -41,10 +41,7 @@ public class ProductController {
             @RequestParam(name = "offset", defaultValue = "0") int offset) {
         int safeLimit = Math.min(Math.max(limit, 1), 100);
         int safeOffset = Math.max(offset, 0);
-        List<ProductResponse> items = service.list(safeLimit, safeOffset)
-                .stream()
-                .map(ProductResponse::from)
-                .toList();
+        List<ProductResponse> items = service.list(safeLimit, safeOffset);
         return new ProductListResponse(items, safeLimit, safeOffset);
     }
 
@@ -53,24 +50,21 @@ public class ProductController {
             @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "limit", defaultValue = "20") int limit) {
         int safeLimit = Math.min(Math.max(limit, 1), 100);
-        List<ProductResponse> items = service.search(q, safeLimit)
-                .stream()
-                .map(ProductResponse::from)
-                .toList();
+        List<ProductResponse> items = service.search(q, safeLimit);
         return new ProductSearchResponse(items, q, items.size());
     }
 
     @PostMapping
     public ResponseEntity<ProductResponse> create(@Valid @RequestBody ProductCreateRequest request) {
-        Product created = service.create(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(ProductResponse.from(created));
+        ProductResponse created = service.create(request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
     @PutMapping("/{id}")
     public ProductResponse update(
             @PathVariable("id") Long id,
             @Valid @RequestBody ProductUpdateRequest request) {
-        return ProductResponse.from(service.update(id, request));
+        return service.update(id, request);
     }
 
     @DeleteMapping("/{id}")

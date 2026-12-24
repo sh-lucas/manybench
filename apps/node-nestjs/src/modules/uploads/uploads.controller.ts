@@ -8,19 +8,20 @@ import {
   Post,
   Req,
 } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { UploadsService, type UploadResponse } from './uploads.service';
 
 function parseId(raw: string): number {
-  const id = Number.parseInt(raw, 10);
-  if (!Number.isFinite(id) || id <= 0) {
+  if (!/^[1-9]\d*$/.test(raw)) {
+    throw new BadRequestException(`Invalid id: "${raw}"`);
+  }
+  const id = Number(raw);
+  if (!Number.isSafeInteger(id)) {
     throw new BadRequestException(`Invalid id: "${raw}"`);
   }
   return id;
 }
 
-@ApiTags('uploads')
 @Controller('api/uploads')
 export class UploadsController {
   constructor(private readonly uploadsService: UploadsService) {}

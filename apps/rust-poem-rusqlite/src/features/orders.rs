@@ -102,97 +102,75 @@ pub async fn create_order_with_io(
     if req.quantity < 1 {
         return Err(AppError::BadRequest("quantity must be >= 1".to_string()));
     }
-    let delay_ms = req.delay_ms.min(5000);
+    let delay_ms = req.delay_ms.unwrap_or(25).clamp(0, 5000) as u64;
 
-    // Hold the writer mutex across the open SQLite BEGIN IMMEDIATE transaction
+    // Hold the writer session gate across the open SQLite BEGIN IMMEDIATE transaction
     // and the external HTTP call, matching SPEC.md io_in_tx semantics.
-    let mut guard = state.db.write.lock_guard().await;
-    let conn = guard
-        .take()
-        .ok_or_else(|| AppError::Internal("writer connection missing".to_string()))?;
+    // The connection stays inside WriterSlot so cancelling this future can never lose it.
+    let mut session = state.db.write.begin_session().await;
 
     let product_id = req.product_id;
     let quantity = req.quantity;
 
-    let step1 = tokio::task::spawn_blocking(move || {
-        let mut conn = conn;
-        if let Err(e) = conn.execute_batch("BEGIN IMMEDIATE") {
-            return (conn, Err(AppError::db(e)));
-        }
-        let locked: Result<Option<(i32, i32)>, rusqlite::Error> = (|| {
-            let mut stmt = conn.prepare_cached("SELECT price_cents, stock FROM products WHERE id = ?1")?;
-            stmt.query_row(params![product_id], |row| Ok((row.get(0)?, row.get(1)?)))
-                .optional()
-        })();
-        let (price_cents, stock) = match locked {
-            Ok(Some(v)) => v,
-            Ok(None) => {
-                let _ = conn.execute_batch("ROLLBACK");
-                return (conn, Err(AppError::NotFound("product not found".to_string())));
+    let total_cents = session
+        .run_step(true, true, move |conn| {
+            conn.execute_batch("BEGIN IMMEDIATE")?;
+            let (price_cents, stock): (i32, i32) = {
+                let mut stmt =
+                    conn.prepare_cached("SELECT price_cents, stock FROM products WHERE id = ?1")?;
+                stmt.query_row(params![product_id], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .optional()?
+                    .ok_or_else(|| AppError::NotFound("product not found".to_string()))?
+            };
+            if stock < quantity {
+                return Err(AppError::Conflict("insufficient stock".to_string()));
             }
-            Err(e) => {
-                let _ = conn.execute_batch("ROLLBACK");
-                return (conn, Err(AppError::db(e)));
+            let total_cents = price_cents
+                .checked_mul(quantity)
+                .ok_or_else(|| AppError::BadRequest("order total overflow".to_string()))?;
+            {
+                let mut stmt =
+                    conn.prepare_cached("UPDATE products SET stock = stock - ?1 WHERE id = ?2")?;
+                stmt.execute(params![quantity, product_id])?;
             }
-        };
-        if stock < quantity {
-            let _ = conn.execute_batch("ROLLBACK");
-            return (conn, Err(AppError::Conflict("insufficient stock".to_string())));
-        }
-        let Some(total_cents) = price_cents.checked_mul(quantity) else {
-            let _ = conn.execute_batch("ROLLBACK");
-            return (conn, Err(AppError::BadRequest("order total overflow".to_string())));
-        };
-        let dec_res = (|| {
-            let mut stmt = conn.prepare_cached("UPDATE products SET stock = stock - ?1 WHERE id = ?2")?;
-            stmt.execute(params![quantity, product_id])
-        })();
-        if let Err(e) = dec_res {
-            let _ = conn.execute_batch("ROLLBACK");
-            return (conn, Err(AppError::db(e)));
-        }
-        (conn, Ok(total_cents))
-    })
-    .await
-    .map_err(|e| AppError::Internal(format!("blocking io_in_tx step1 failed: {e}")))?;
-
-    let (conn, total_cents) = match step1 {
-        (conn, Ok(tc)) => (conn, tc),
-        (conn, Err(e)) => {
-            *guard = Some(conn);
-            return Err(e);
-        }
-    };
+            Ok(total_cents)
+        })
+        .await?;
 
     // Perform external HTTP call while BEGIN IMMEDIATE transaction stays open.
-    let auth_res = authorize_mock_io(&state.http, &state.config.mock_io_url, delay_ms).await;
-    let auth_code = match auth_res {
+    // If this handler future is dropped during the await, `session` drops and releases the
+    // async gate while leaving `dirty_tx = true` on WriterSlot so the next writer rolls back.
+    let auth_code = match authorize_mock_io(&state.http, &state.config.mock_io_url, delay_ms).await
+    {
         Ok(code) => code,
         Err(e) => {
-            let conn = tokio::task::spawn_blocking(move || {
-                let _ = conn.execute_batch("ROLLBACK");
-                conn
-            })
-            .await
-            .map_err(|je| AppError::Internal(format!("rollback join failed: {je}")))?;
-            *guard = Some(conn);
+            session.rollback().await;
             return Err(e);
         }
     };
 
     let notes = format!("auth:{auth_code}");
     let user_id = req.user_id;
-    let step2 = tokio::task::spawn_blocking(move || {
-        let created_at = now_rfc3339();
-        let ins_res = (|| {
-            let mut stmt = conn.prepare_cached(
-                "INSERT INTO orders (user_id, product_id, quantity, total_cents, status, notes, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, 'confirmed', ?5, ?6)",
-            )?;
-            stmt.execute(params![user_id, product_id, quantity, total_cents, &notes, &created_at])?;
+    let order = session
+        .run_step(false, false, move |conn| {
+            let created_at = now_rfc3339();
+            {
+                let mut stmt = conn.prepare_cached(
+                    "INSERT INTO orders (user_id, product_id, quantity, total_cents, status, notes, created_at) \
+                     VALUES (?1, ?2, ?3, ?4, 'confirmed', ?5, ?6)",
+                )?;
+                stmt.execute(params![
+                    user_id,
+                    product_id,
+                    quantity,
+                    total_cents,
+                    &notes,
+                    &created_at
+                ])?;
+            }
             let id = conn.last_insert_rowid();
             conn.execute_batch("COMMIT")?;
-            Ok::<Order, rusqlite::Error>(Order {
+            Ok(Order {
                 id,
                 user_id,
                 product_id,
@@ -202,20 +180,8 @@ pub async fn create_order_with_io(
                 notes,
                 created_at,
             })
-        })();
-        match ins_res {
-            Ok(order) => (conn, Ok(order)),
-            Err(e) => {
-                let _ = conn.execute_batch("ROLLBACK");
-                (conn, Err(AppError::db(e)))
-            }
-        }
-    })
-    .await
-    .map_err(|e| AppError::Internal(format!("blocking io_in_tx step2 failed: {e}")))?;
+        })
+        .await?;
 
-    let (conn, order_res) = step2;
-    *guard = Some(conn);
-    let order = order_res?;
     Ok((StatusCode::CREATED, Json(order)))
 }

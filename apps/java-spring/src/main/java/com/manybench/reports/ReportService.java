@@ -8,10 +8,14 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.sql.Timestamp;
+import java.util.Calendar;
 import java.util.List;
+import java.util.TimeZone;
 
 @Service
 public class ReportService {
+
+    private static final TimeZone UTC = TimeZone.getTimeZone("UTC");
 
     private static final String REPORT_SQL = """
             SELECT
@@ -169,26 +173,27 @@ public class ReportService {
             String status,
             int limit,
             int offset) {
+        Calendar utcCalendar = Calendar.getInstance(UTC);
         return jdbcTemplate.query(
                 REPORT_SQL,
                 (rs, rowNum) -> {
-                    Timestamp createdAt = rs.getTimestamp("order_created_at");
+                    Timestamp createdAt = rs.getTimestamp(5, utcCalendar);
                     return new ReportRow(
-                            rs.getLong("order_id"),
-                            rs.getInt("quantity"),
-                            rs.getInt("total_cents"),
-                            rs.getString("status"),
-                            createdAt == null ? null : createdAt.toLocalDateTime().toString(),
-                            rs.getLong("user_id"),
-                            rs.getString("user_name"),
-                            rs.getString("user_region"),
-                            rs.getLong("product_id"),
-                            rs.getString("product_sku"),
-                            rs.getString("product_name"),
-                            rs.getInt("product_price_cents"),
-                            rs.getLong("category_id"),
-                            rs.getString("category_slug"),
-                            rs.getString("category_name")
+                            rs.getLong(1),
+                            rs.getInt(2),
+                            rs.getInt(3),
+                            rs.getString(4),
+                            createdAt == null ? null : createdAt.toInstant().toString(),
+                            rs.getLong(6),
+                            rs.getString(7),
+                            rs.getString(8),
+                            rs.getLong(9),
+                            rs.getString(10),
+                            rs.getString(11),
+                            rs.getInt(12),
+                            rs.getLong(13),
+                            rs.getString(14),
+                            rs.getString(15)
                     );
                 },
                 region,
@@ -203,14 +208,14 @@ public class ReportService {
         return jdbcTemplate.query(
                 sql,
                 (rs, rowNum) -> new AnalyticsRow(
-                        rs.getLong("category_id"),
-                        rs.getString("category_slug"),
-                        rs.getString("category_name"),
-                        rs.getLong("order_count"),
-                        rs.getLong("total_units"),
-                        rs.getLong("total_revenue_cents"),
-                        rs.getLong("avg_order_cents"),
-                        rs.getLong("unique_buyers")
+                        rs.getLong(1),
+                        rs.getString(2),
+                        rs.getString(3),
+                        rs.getLong(4),
+                        rs.getLong(5),
+                        rs.getLong(6),
+                        rs.getLong(7),
+                        rs.getLong(8)
                 ),
                 region,
                 status);
@@ -221,16 +226,16 @@ public class ReportService {
         return jdbcTemplate.query(
                 sql,
                 (rs, rowNum) -> new TopProductRow(
-                        rs.getLong("product_id"),
-                        rs.getString("product_sku"),
-                        rs.getString("product_name"),
-                        rs.getLong("category_id"),
-                        rs.getString("category_slug"),
-                        rs.getLong("order_count"),
-                        rs.getLong("total_units"),
-                        rs.getLong("total_revenue_cents"),
-                        rs.getLong("category_rank"),
-                        rs.getDouble("category_share_pct")
+                        rs.getLong(1),
+                        rs.getString(2),
+                        rs.getString(3),
+                        rs.getLong(4),
+                        rs.getString(5),
+                        rs.getLong(6),
+                        rs.getLong(7),
+                        rs.getLong(8),
+                        rs.getLong(9),
+                        rs.getDouble(10)
                 ),
                 tier,
                 limit);

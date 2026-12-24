@@ -2,17 +2,20 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +27,7 @@ type testEnv struct {
 	router     http.Handler
 	uploadDir  string
 	mockServer *httptest.Server
+	mockStatus atomic.Int32
 	mockMu     sync.Mutex
 	mockCalls  int
 	lastDelay  string
@@ -36,6 +40,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	dbPath := filepath.Join(dir, "test.db")
 
 	env := &testEnv{uploadDir: uploadDir}
+	env.mockStatus.Store(http.StatusOK)
 	env.mockServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/authorize" {
 			http.NotFound(w, r)
@@ -47,6 +52,11 @@ func newTestEnv(t *testing.T) *testEnv {
 		call := env.mockCalls
 		env.mockMu.Unlock()
 
+		if status := int(env.mockStatus.Load()); status != http.StatusOK {
+			w.WriteHeader(status)
+			fmt.Fprintf(w, `{"error":"mock failure"}`)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"approved":true,"auth_code":"AUTH-%08d"}`, call)
 	}))
@@ -369,6 +379,25 @@ func TestOrdersWithIO(t *testing.T) {
 		t.Fatalf("mock IO called for missing product")
 	}
 	env.mockMu.Unlock()
+
+	// Mock IO returning HTTP 500 must return 502 and roll back stock decrement.
+	rr = env.do(t, http.MethodGet, "/api/products/1", "", nil, nil)
+	var beforeFail Product
+	_ = json.Unmarshal(rr.Body.Bytes(), &beforeFail)
+
+	env.mockStatus.Store(http.StatusInternalServerError)
+	rr = env.do(t, http.MethodPost, "/api/orders/with-io", "application/json",
+		[]byte(`{"user_id":1,"product_id":1,"quantity":2,"delay_ms":1}`), nil)
+	env.mockStatus.Store(http.StatusOK)
+	if rr.Code != http.StatusBadGateway {
+		t.Fatalf("with-io mock 500 status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	rr = env.do(t, http.MethodGet, "/api/products/1", "", nil, nil)
+	var afterFail Product
+	_ = json.Unmarshal(rr.Body.Bytes(), &afterFail)
+	if afterFail.Stock != beforeFail.Stock {
+		t.Fatalf("stock not restored after mock-io 500: before=%d after=%d", beforeFail.Stock, afterFail.Stock)
+	}
 }
 
 func TestOrderReport(t *testing.T) {
@@ -618,11 +647,27 @@ func TestUploads(t *testing.T) {
 		t.Fatalf("unexpected defaults: %+v", up2)
 	}
 
-	// Oversize upload rejected with 413.
+	// Oversize upload rejected with 413 (both known Content-Length and chunked/streaming).
 	oversize := bytes.Repeat([]byte{0xAA}, maxUploadBytes+1)
 	rr = env.do(t, http.MethodPost, "/api/uploads", "application/octet-stream", oversize, nil)
 	if rr.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversize upload status=%d", rr.Code)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/uploads", struct{ io.Reader }{bytes.NewReader(oversize)})
+	req.ContentLength = -1
+	req.Header.Set("Content-Type", "application/octet-stream")
+	rr = httptest.NewRecorder()
+	env.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("streaming oversize upload status=%d", rr.Code)
+	}
+	// Verify no temp files leaked in uploadDir (only the 1 valid default upload remains).
+	entries, err := os.ReadDir(env.uploadDir)
+	if err != nil {
+		t.Fatalf("readdir uploadDir: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 file in uploadDir after oversize rejections, got %d", len(entries))
 	}
 }
 
@@ -707,6 +752,104 @@ func TestMySQLAndPostgresDSNConfig(t *testing.T) {
 	}
 	if got := postgresURLWithTLS("postgres://u:p@pg:5432/mb", true); !strings.Contains(got, "sslmode=require") {
 		t.Fatalf("expected sslmode=require, got %s", got)
+	}
+	if got := postgresURLWithTLS("postgres://u:p@pg:5432/mb?sslmode=verify-full", false); !strings.Contains(got, "sslmode=disable") {
+		t.Fatalf("expected DB_TLS=false to override sslmode, got %s", got)
+	}
+	if got := postgresURLWithTLS("postgres://u:p@pg:5432/mb?sslmode=disable", true); !strings.Contains(got, "sslmode=require") {
+		t.Fatalf("expected DB_TLS=true to override sslmode, got %s", got)
+	}
+
+	dsnOverrideFalse, err := mysqlURLToDSN("mysql://u:p@mysql:3306/mb?tls=true", false)
+	if err != nil {
+		t.Fatalf("mysqlURLToDSN(override false): %v", err)
+	}
+	cfgOF, err := mysql.ParseDSN(dsnOverrideFalse)
+	if err != nil || cfgOF.TLSConfig != "false" {
+		t.Fatalf("expected DB_TLS=false to override tls=true, cfg=%+v err=%v", cfgOF, err)
+	}
+	dsnOverrideTrue, err := mysqlURLToDSN("mysql://u:p@mysql:3306/mb?tls=false", true)
+	if err != nil {
+		t.Fatalf("mysqlURLToDSN(override true): %v", err)
+	}
+	cfgOT, err := mysql.ParseDSN(dsnOverrideTrue)
+	if err != nil || cfgOT.TLSConfig != "skip-verify" {
+		t.Fatalf("expected DB_TLS=true to override tls=false, cfg=%+v err=%v", cfgOT, err)
+	}
+	rawOverride, err := mysqlURLToDSN("u:p@tcp(mysql:3306)/mb?tls=true", false)
+	if err != nil {
+		t.Fatalf("mysqlURLToDSN(raw override): %v", err)
+	}
+	cfgRO, err := mysql.ParseDSN(rawOverride)
+	if err != nil || cfgRO.TLSConfig != "false" {
+		t.Fatalf("expected DB_TLS=false to override raw DSN tls=true, cfg=%+v err=%v", cfgRO, err)
+	}
+}
+
+func TestSQLiteFailedCommitDoesNotWedgeWriterPool(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	tx, err := env.app.beginWriteTx(ctx)
+	if err != nil {
+		t.Fatalf("beginWriteTx: %v", err)
+	}
+	// Defer FK checks until COMMIT so the INSERT succeeds and COMMIT fails.
+	if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys = ON"); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("defer_foreign_keys: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		"INSERT INTO orders (user_id, product_id, quantity, total_cents, status, notes, created_at) VALUES (999999, 1, 1, 1000, 'confirmed', 'bad-fk', '2026-01-01T00:00:00Z')",
+	); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("insert deferred bad fk: %v", err)
+	}
+	if err := tx.Commit(); err == nil {
+		t.Fatal("expected Commit() to fail on deferred foreign key constraint")
+	}
+
+	// Subsequent writes must succeed immediately without wedging the writer pool.
+	tx2, err := env.app.beginWriteTx(ctx)
+	if err != nil {
+		t.Fatalf("subsequent beginWriteTx wedged: %v", err)
+	}
+	if _, err := tx2.ExecContext(ctx, "UPDATE products SET stock = stock WHERE id = 1"); err != nil {
+		_ = tx2.Rollback()
+		t.Fatalf("subsequent exec failed: %v", err)
+	}
+	if err := tx2.Commit(); err != nil {
+		t.Fatalf("subsequent commit failed: %v", err)
+	}
+
+	rr := env.do(t, http.MethodPost, "/api/orders", "application/json",
+		[]byte(`{"user_id":1,"product_id":1,"quantity":1,"notes":"after-failed-commit"}`), nil)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("order after failed commit status=%d body=%s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestCachedWriterExecContext(t *testing.T) {
+	env := newTestEnv(t)
+
+	createBody := []byte(`{"category_id":1,"sku":"SKU-CACHE-1","name":"Cached Widget","description":"stmt cache test","price_cents":100,"stock":10,"status":"active"}`)
+	rr := env.do(t, http.MethodPost, "/api/products", "application/json", createBody, nil)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var p Product
+	_ = json.Unmarshal(rr.Body.Bytes(), &p)
+
+	rr = env.do(t, http.MethodDelete, fmt.Sprintf("/api/products/%d", p.ID), "", nil, nil)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("delete status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	env.app.writeStmts.mu.RLock()
+	cachedCount := len(env.app.writeStmts.stmts)
+	env.app.writeStmts.mu.RUnlock()
+	if cachedCount < 2 {
+		t.Fatalf("expected INSERT and DELETE statements cached on writeStmts, got %d", cachedCount)
 	}
 }
 

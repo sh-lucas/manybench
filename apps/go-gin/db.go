@@ -30,13 +30,15 @@ const (
 	sqliteWALSizeLimitBytes     = 67108864
 )
 
-// App holds the database pools and runtime configuration for the SPA.
+// App holds the database pools and runtime configuration.
 type App struct {
 	db         *sql.DB // reader pool for sqlite, shared pool for postgres/mysql
 	writer     *sql.DB // writer pool for sqlite (nil for postgres/mysql)
-	driver     string
-	uploadDir  string
-	mockIOURL  string
+	driver         string
+	sqlitePath     string
+	sqliteSyncMode string
+	uploadDir      string
+	mockIOURL  *url.URL
 	httpClient *http.Client
 
 	readStmts  stmtCache
@@ -48,17 +50,23 @@ type App struct {
 	checkpointOnce sync.Once
 }
 
-// openDatabases opens the reader and writer pools (and checkpointer for sqlite).
+// openDatabases opens the reader and writer pools.
 // For sqlite, writer has MaxOpenConns=1 and reader has MaxOpenConns=SQLITE_READ_CONNS.
 // For postgres/mysql, both point at the same pool with MaxOpenConns=maxConns.
-func openDatabases(cfg config) (*App, error) {
+func openDatabases(ctx context.Context, cfg config) (*App, error) {
+	driver := strings.ToLower(strings.TrimSpace(cfg.Driver))
+	if driver == "" {
+		driver = "sqlite"
+	}
+	cfg.Driver = driver
+
 	maxConns := cfg.DBMaxConns
 	if maxConns <= 0 {
 		maxConns = defaultMaxConns
 	}
-	switch cfg.Driver {
+	switch driver {
 	case "sqlite":
-		return openSQLite(cfg)
+		return openSQLite(ctx, cfg)
 	case "postgres":
 		connURL := postgresURLWithTLS(cfg.DatabaseURL, cfg.DBTLS)
 		db, err := sql.Open("pgx", connURL)
@@ -68,7 +76,11 @@ func openDatabases(cfg config) (*App, error) {
 		db.SetMaxOpenConns(maxConns)
 		db.SetMaxIdleConns(maxConns)
 		db.SetConnMaxLifetime(30 * time.Minute)
-		return &App{db: db, driver: cfg.Driver}, nil
+		if err := db.PingContext(ctx); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("ping postgres: %w", err)
+		}
+		return &App{db: db, driver: driver}, nil
 	case "mysql":
 		dsn, err := mysqlURLToDSN(cfg.DatabaseURL, cfg.DBTLS)
 		if err != nil {
@@ -81,7 +93,11 @@ func openDatabases(cfg config) (*App, error) {
 		db.SetMaxOpenConns(maxConns)
 		db.SetMaxIdleConns(maxConns)
 		db.SetConnMaxLifetime(30 * time.Minute)
-		return &App{db: db, driver: cfg.Driver}, nil
+		if err := db.PingContext(ctx); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("ping mysql: %w", err)
+		}
+		return &App{db: db, driver: driver}, nil
 	default:
 		return nil, fmt.Errorf("unsupported DB_DRIVER: %s", cfg.Driver)
 	}
@@ -106,7 +122,7 @@ func sqlitePath(rawURL string) string {
 	return path
 }
 
-func openSQLite(cfg config) (*App, error) {
+func openSQLite(ctx context.Context, cfg config) (*App, error) {
 	path := sqlitePath(cfg.DatabaseURL)
 	if path == "" {
 		path = "/data/manybench.db"
@@ -152,6 +168,11 @@ func openSQLite(cfg config) (*App, error) {
 	writer.SetMaxIdleConns(1)
 	writer.SetConnMaxLifetime(0)
 
+	if err := writer.PingContext(ctx); err != nil {
+		writer.Close()
+		return nil, fmt.Errorf("ping sqlite writer: %w", err)
+	}
+
 	// Configure the database and verify pragmas on the writer connection.
 	initPragmas := []string{
 		"PRAGMA busy_timeout = 5000;",
@@ -164,8 +185,6 @@ func openSQLite(cfg config) (*App, error) {
 		"PRAGMA wal_autocheckpoint = 0;",
 		fmt.Sprintf("PRAGMA journal_size_limit = %d;", sqliteWALSizeLimitBytes),
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
 	for _, p := range initPragmas {
 		if _, err := writer.ExecContext(ctx, p); err != nil {
 			writer.Close()
@@ -181,32 +200,39 @@ func openSQLite(cfg config) (*App, error) {
 	reader.SetMaxOpenConns(readConns)
 	reader.SetMaxIdleConns(readConns)
 	reader.SetConnMaxLifetime(0)
-
-	app := &App{db: reader, writer: writer, driver: cfg.Driver}
-	if cfg.SQLiteCheckpointIntervalMs > 0 && path != ":memory:" {
-		cpDSN := "file:" + path + "?_pragma=busy_timeout(5000)"
-		cpDB, err := sql.Open("sqlite", cpDSN)
-		if err != nil {
-			reader.Close()
-			writer.Close()
-			return nil, err
-		}
-		cpDB.SetMaxOpenConns(1)
-		cpDB.SetMaxIdleConns(1)
-		cpDB.SetConnMaxLifetime(0)
-		if err := cpDB.PingContext(ctx); err != nil {
-			cpDB.Close()
-			reader.Close()
-			writer.Close()
-			return nil, err
-		}
-		app.checkpointDB = cpDB
-		app.checkpointStop = make(chan struct{})
-		interval := time.Duration(cfg.SQLiteCheckpointIntervalMs) * time.Millisecond
-		app.checkpointWG.Add(1)
-		go app.runCheckpointer(interval)
+	if err := reader.PingContext(ctx); err != nil {
+		reader.Close()
+		writer.Close()
+		return nil, fmt.Errorf("ping sqlite reader: %w", err)
 	}
-	return app, nil
+
+	return &App{db: reader, writer: writer, driver: cfg.Driver, sqlitePath: path, sqliteSyncMode: syncMode}, nil
+}
+
+func (a *App) startCheckpointer(ctx context.Context, intervalMs int) error {
+	if a.driver != "sqlite" || intervalMs <= 0 || a.sqlitePath == "" || a.sqlitePath == ":memory:" {
+		return nil
+	}
+	syncMode := normalizeSQLiteSyncMode(a.sqliteSyncMode)
+	cpDSN := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=synchronous(%s)&_pragma=journal_size_limit(%d)",
+		a.sqlitePath, syncMode, sqliteWALSizeLimitBytes)
+	cpDB, err := sql.Open("sqlite", cpDSN)
+	if err != nil {
+		return err
+	}
+	cpDB.SetMaxOpenConns(1)
+	cpDB.SetMaxIdleConns(1)
+	cpDB.SetConnMaxLifetime(0)
+	if err := cpDB.PingContext(ctx); err != nil {
+		cpDB.Close()
+		return fmt.Errorf("ping sqlite checkpointer: %w", err)
+	}
+	a.checkpointDB = cpDB
+	a.checkpointStop = make(chan struct{})
+	interval := time.Duration(intervalMs) * time.Millisecond
+	a.checkpointWG.Add(1)
+	go a.runCheckpointer(interval)
+	return nil
 }
 
 func (a *App) runCheckpointer(interval time.Duration) {
@@ -231,9 +257,6 @@ func postgresURLWithTLS(rawURL string, dbTLS bool) string {
 		return rawURL
 	}
 	q := u.Query()
-	if q.Get("sslmode") != "" {
-		return rawURL
-	}
 	if dbTLS {
 		q.Set("sslmode", "require")
 	} else {
@@ -256,12 +279,10 @@ func mysqlURLToDSN(raw string, dbTLS bool) (string, error) {
 		cfg.ParseTime = true
 		cfg.Loc = time.UTC
 		cfg.InterpolateParams = true
-		if cfg.TLSConfig == "" {
-			if dbTLS {
-				cfg.TLSConfig = "skip-verify"
-			} else {
-				cfg.TLSConfig = "false"
-			}
+		if dbTLS {
+			cfg.TLSConfig = "skip-verify"
+		} else {
+			cfg.TLSConfig = "false"
 		}
 		return cfg.FormatDSN(), nil
 	}
@@ -284,7 +305,6 @@ func mysqlURLToDSN(raw string, dbTLS bool) (string, error) {
 	cfg.ParseTime = true
 	cfg.Loc = time.UTC
 	cfg.InterpolateParams = true
-	hasTLS := false
 	if q := u.Query(); len(q) > 0 {
 		for k, vals := range q {
 			if len(vals) == 0 {
@@ -292,11 +312,8 @@ func mysqlURLToDSN(raw string, dbTLS bool) (string, error) {
 			}
 			v := vals[len(vals)-1]
 			switch k {
-			case "parseTime", "loc":
+			case "parseTime", "loc", "tls":
 				continue
-			case "tls":
-				cfg.TLSConfig = v
-				hasTLS = true
 			case "interpolateParams":
 				if b, err := strconv.ParseBool(v); err == nil {
 					cfg.InterpolateParams = b
@@ -309,12 +326,10 @@ func mysqlURLToDSN(raw string, dbTLS bool) (string, error) {
 			}
 		}
 	}
-	if !hasTLS {
-		if dbTLS {
-			cfg.TLSConfig = "skip-verify"
-		} else {
-			cfg.TLSConfig = "false"
-		}
+	if dbTLS {
+		cfg.TLSConfig = "skip-verify"
+	} else {
+		cfg.TLSConfig = "false"
 	}
 	return cfg.FormatDSN(), nil
 }
@@ -334,18 +349,7 @@ func (a *App) rebind(query string) string {
 	if a.driver != "postgres" {
 		return query
 	}
-	var b strings.Builder
-	b.Grow(len(query) + 8)
-	n := 1
-	for i := 0; i < len(query); i++ {
-		if query[i] == '?' {
-			fmt.Fprintf(&b, "$%d", n)
-			n++
-		} else {
-			b.WriteByte(query[i])
-		}
-	}
-	return b.String()
+	return rebindPostgres(query)
 }
 
 func applySchema(ctx context.Context, writer *sql.DB, driver string) error {
@@ -372,27 +376,15 @@ func applySchema(ctx context.Context, writer *sql.DB, driver string) error {
 	return nil
 }
 
-// writeTx is a small abstraction that uses explicit BEGIN IMMEDIATE on sqlite
-// and a regular database/sql transaction on postgres/mysql.
+// writeTx wraps database/sql's *sql.Tx and rebinds placeholders for postgres.
+// On SQLite the writer DSN sets _txlock=immediate, so BeginTx issues
+// BEGIN IMMEDIATE and the driver rolls back cleanly on failed COMMIT.
 type writeTx struct {
-	conn   *sql.Conn
 	tx     *sql.Tx
 	driver string
-	done   bool
 }
 
 func (a *App) beginWriteTx(ctx context.Context) (*writeTx, error) {
-	if a.driver == "sqlite" {
-		conn, err := a.writeDB().Conn(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-			conn.Close()
-			return nil, err
-		}
-		return &writeTx{conn: conn, driver: a.driver}, nil
-	}
 	tx, err := a.writeDB().BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -401,9 +393,6 @@ func (a *App) beginWriteTx(ctx context.Context) (*writeTx, error) {
 }
 
 func (t *writeTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	if t.conn != nil {
-		return t.conn.ExecContext(ctx, query, args...)
-	}
 	if t.driver == "postgres" {
 		query = rebindPostgres(query)
 	}
@@ -411,9 +400,6 @@ func (t *writeTx) ExecContext(ctx context.Context, query string, args ...any) (s
 }
 
 func (t *writeTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	if t.conn != nil {
-		return t.conn.QueryContext(ctx, query, args...)
-	}
 	if t.driver == "postgres" {
 		query = rebindPostgres(query)
 	}
@@ -421,9 +407,6 @@ func (t *writeTx) QueryContext(ctx context.Context, query string, args ...any) (
 }
 
 func (t *writeTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	if t.conn != nil {
-		return t.conn.QueryRowContext(ctx, query, args...)
-	}
 	if t.driver == "postgres" {
 		query = rebindPostgres(query)
 	}
@@ -431,28 +414,10 @@ func (t *writeTx) QueryRowContext(ctx context.Context, query string, args ...any
 }
 
 func (t *writeTx) Commit() error {
-	if t.done {
-		return nil
-	}
-	t.done = true
-	if t.conn != nil {
-		_, err := t.conn.ExecContext(context.Background(), "COMMIT")
-		t.conn.Close()
-		return err
-	}
 	return t.tx.Commit()
 }
 
 func (t *writeTx) Rollback() error {
-	if t.done {
-		return nil
-	}
-	t.done = true
-	if t.conn != nil {
-		_, err := t.conn.ExecContext(context.Background(), "ROLLBACK")
-		t.conn.Close()
-		return err
-	}
 	return t.tx.Rollback()
 }
 

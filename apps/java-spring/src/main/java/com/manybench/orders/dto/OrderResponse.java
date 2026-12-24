@@ -3,6 +3,8 @@ package com.manybench.orders.dto;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.manybench.orders.Order;
 
+import java.time.ZoneOffset;
+
 public record OrderResponse(
         @JsonProperty("id") Long id,
         @JsonProperty("user_id") Long userId,
@@ -23,7 +25,9 @@ public record OrderResponse(
                 order.getTotalCents(),
                 order.getStatus(),
                 order.getNotes(),
-                order.getCreatedAt() == null ? null : order.getCreatedAt().toString()
+                order.getCreatedAt() == null
+                        ? null
+                        : order.getCreatedAt().toInstant(ZoneOffset.UTC).toString()
         );
     }
 }

@@ -28,7 +28,28 @@ OUT="${1:?out_dir}"; shift
 [ $# -gt 0 ] || { echo "no configs given" >&2; exit 1; }
 REPEATS="${REPEATS:-3}" DURATION="${DURATION:-5s}" WARMUP="${WARMUP:-1s}"
 SCENARIOS="${SCENARIOS:-crud_read mixed_workload tx_orders}"
-CPU_QUOTA="${CPU_QUOTA:-100%}" APP_CPUS="${APP_CPUS:-0,2}" LOAD_CPUS="${LOAD_CPUS:-4-9}"
+CPU_QUOTA="${CPU_QUOTA:-100%}"
+NCPU="$(nproc)"
+if [ -z "${APP_CPUS:-}" ]; then
+  if [ "$NCPU" -ge 3 ]; then
+    APP_CPUS="0,2"
+  else
+    APP_CPUS="0"
+  fi
+fi
+if [ -z "${LOAD_CPUS:-}" ]; then
+  if [ "$NCPU" -ge 10 ]; then
+    LOAD_CPUS="4-9"
+  elif [ "$NCPU" -ge 5 ]; then
+    LOAD_CPUS="4-$((NCPU - 1))"
+  elif [ "$NCPU" -eq 4 ]; then
+    LOAD_CPUS="1,3"
+  elif [ "$NCPU" -ge 2 ]; then
+    LOAD_CPUS="1"
+  else
+    LOAD_CPUS="0"
+  fi
+fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # On disk, next to the container volumes: on tmpfs SQLite would get free fsyncs.
@@ -59,31 +80,39 @@ fi
 trap cleanup EXIT
 trap 'echo "FAILED at line $LINENO (${cfg:-setup} rep=${rep:-0})" >&2' ERR
 ip_of() { podman inspect -f "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}" "$1"; }
-pin() { podman unshare taskset -acp "$APP_CPUS" "$(podman inspect -f '{{.State.Pid}}' "$1")" >/dev/null; }
+pin() { podman unshare taskset -acp "${2:-$APP_CPUS}" "$(podman inspect -f '{{.State.Pid}}' "$1")" >/dev/null; }
 
 podman network create --ignore "$NET" >/dev/null
 systemctl --user set-property --runtime "$SLICE" CPUQuota="$CPU_QUOTA"
 podman run -d --name mblocal-mock --network "$NET" --entrypoint /mock-io \
   -v "$WORK/mock-io:/mock-io:ro" docker.io/library/postgres:17-alpine >/dev/null
+pin mblocal-mock "$LOAD_CPUS"
 MOCK_IP="$(ip_of mblocal-mock)"
 
 start_db() { # db mode
   local common=(-d --name mblocal-db --network "$NET" --cgroup-parent "$SLICE")
-  if [ "$1" = postgres ]; then
-    podman run "${common[@]}" -e POSTGRES_USER=manybench -e POSTGRES_PASSWORD=manybench -e POSTGRES_DB=manybench \
-      docker.io/library/postgres:17-alpine -c shared_buffers=256MB -c effective_cache_size=512MB -c work_mem=8MB \
-      -c random_page_cost=1.5 -c max_parallel_workers_per_gather=0 -c jit=off -c max_connections=150 \
-      -c max_wal_size="${PG_MAX_WAL:-64MB}" -c min_wal_size=32MB -c checkpoint_timeout="${PG_CKPT:-30s}" \
-      -c synchronous_commit="$([ "$2" = async ] && echo off || echo on)" >/dev/null
-  else
-    local buf="${MYSQL_BUF:-2M}" tmp="${MYSQL_TMP:-16M}"
-    podman run "${common[@]}" -e MYSQL_ROOT_PASSWORD=root -e MYSQL_USER=manybench -e MYSQL_PASSWORD=manybench -e MYSQL_DATABASE=manybench \
-      docker.io/library/mysql:8.4 --skip-log-bin --performance-schema=OFF --mysqlx=0 --skip-name-resolve \
-      --innodb-buffer-pool-size=256M --innodb-redo-log-capacity=64M --innodb-flush-method=O_DIRECT \
-      --sort-buffer-size="$buf" --join-buffer-size="$buf" --tmp-table-size="$tmp" --max-heap-table-size="$tmp" \
-      --temptable-max-ram=128M --max-connections=150 \
-      --innodb-flush-log-at-trx-commit="$([ "$2" = async ] && echo 2 || echo 1)" >/dev/null
-  fi
+  case "$1" in
+    postgres)
+      podman run "${common[@]}" -e POSTGRES_USER=manybench -e POSTGRES_PASSWORD=manybench -e POSTGRES_DB=manybench \
+        docker.io/library/postgres:17-alpine -c shared_buffers=256MB -c effective_cache_size=512MB -c work_mem=8MB \
+        -c random_page_cost=1.5 -c max_parallel_workers_per_gather=0 -c jit=off -c max_connections=150 \
+        -c max_wal_size="${PG_MAX_WAL:-64MB}" -c min_wal_size=32MB -c checkpoint_timeout="${PG_CKPT:-30s}" \
+        -c synchronous_commit="$([ "$2" = async ] && echo off || echo on)" >/dev/null
+      ;;
+    mysql)
+      local buf="${MYSQL_BUF:-2M}" tmp="${MYSQL_TMP:-16M}"
+      podman run "${common[@]}" -e MYSQL_ROOT_PASSWORD=root -e MYSQL_USER=manybench -e MYSQL_PASSWORD=manybench -e MYSQL_DATABASE=manybench \
+        docker.io/library/mysql:8.4 --skip-log-bin --performance-schema=OFF --mysqlx=0 --skip-name-resolve \
+        --innodb-buffer-pool-size=256M --innodb-redo-log-capacity=64M --innodb-flush-method=O_DIRECT \
+        --sort-buffer-size="$buf" --join-buffer-size="$buf" --tmp-table-size="$tmp" --max-heap-table-size="$tmp" \
+        --temptable-max-ram=128M --max-connections=150 \
+        --innodb-flush-log-at-trx-commit="$([ "$2" = async ] && echo 2 || echo 1)" >/dev/null
+      ;;
+    *)
+      echo "unsupported DB driver in start_db: $1 (expected postgres or mysql)" >&2
+      return 1
+      ;;
+  esac
   pin mblocal-db
 }
 
@@ -136,7 +165,13 @@ run_one() { # config rep
   fi
   local sc c
   for sc in $SCENARIOS; do
-    case "$sc" in crud_read|mixed_workload) c=32 ;; tx_orders|io_in_tx|fts_search) c=24 ;; csv_export) c=4 ;; *) c=16 ;; esac
+    case "$sc" in
+      crud_read|mixed_workload) c=32 ;;
+      tx_orders|io_in_tx|fts_search) c=24 ;;
+      image_upload) c=8 ;;
+      csv_export) c=4 ;;
+      *) c=16 ;;
+    esac
     c="${CONCURRENCY:-$c}"
     in_net taskset -c "$LOAD_CPUS" "$WORK/loadgen" -url "$target" -scenario "$sc" -concurrency "$c" \
       -warmup "$WARMUP" -duration "$DURATION" -out "$OUT/${1//:/_}.$sc.$2.json" >/dev/null

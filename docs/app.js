@@ -128,12 +128,51 @@
   const TIER_LABEL = { typical: "no uso típico", strict: "com fsync por commit", async: "sem fsync por commit" };
   const inTier = (r, tier) => (tier === "typical" ? r.db_mode === "durable" : r.durability_tier === tier);
 
-  /** Best run of a config within one durability tier; null when that tier was not measured. */
+  /** Representative (unbatched) run of a config within one durability tier; null when not measured. */
   function getTierRun(stack, db, arch, scenario, tier) {
     if (!WRITE_SCENARIOS.has(scenario)) return getRun(stack, db, arch, scenario);
     return RUNS.filter(
-      (r) => r.stack === stack && r.db === db && r.arch === arch && r.scenario === scenario && inTier(r, tier) && r.db_mode !== "tls"
+      (r) =>
+        r.stack === stack &&
+        r.db === db &&
+        r.arch === arch &&
+        r.scenario === scenario &&
+        inTier(r, tier) &&
+        r.db_mode !== "tls" &&
+        !r.is_batch
     ).sort((a, b) => b.rps - a.rps)[0] || null;
+  }
+
+  const PERF_SORT_KEYS = new Set([
+    "rps",
+    "p50_ms",
+    "p90_ms",
+    "p95_ms",
+    "p99_ms",
+    "mean_ms",
+    "max_ms",
+    "total_cpu_us_per_req",
+    "api_cpu_us_per_req",
+    "db_cpu_us_per_req",
+    "mb_per_sec",
+  ]);
+  const LATENCY_SORT_KEYS = new Set(["p50_ms", "p90_ms", "p95_ms", "p99_ms", "mean_ms", "max_ms"]);
+
+  function isMissingMetric(r, key) {
+    const v = r[key];
+    if (v === null || v === undefined || Number.isNaN(v)) return true;
+    if (PERF_SORT_KEYS.has(key) && (r.success_reqs === 0 || r.rps === 0)) return true;
+    if (LATENCY_SORT_KEYS.has(key) && v <= 0) return true;
+    return false;
+  }
+
+  function compareMetric(a, b, key, dir) {
+    const aMiss = isMissingMetric(a, key);
+    const bMiss = isMissingMetric(b, key);
+    if (aMiss && bMiss) return 0;
+    if (aMiss) return 1;
+    if (bMiss) return -1;
+    return dir === "desc" ? b[key] - a[key] : a[key] - b[key];
   }
 
   const SHORT_STACK = {
@@ -1002,12 +1041,13 @@
     const rows = scs.map((sc) => {
       const rp = getRun("go-stdlib", "postgres", "sidecar-1000m", sc, "durable");
       const rt = getRun("go-stdlib", "postgres", "sidecar-1000m", sc, "tls");
-      if (!rp || !rt) return null;
+      if (!rp || !rt || rp.rps <= 0) return null;
       const deltaPct = ((rt.rps - rp.rps) / rp.rps) * 100;
       const deltaCpu = rp.total_cpu_us_per_req && rt.total_cpu_us_per_req
         ? ((rt.total_cpu_us_per_req - rp.total_cpu_us_per_req) / rp.total_cpu_us_per_req) * 100
         : 0;
       return {
+        scenario: sc,
         label: SCENARIO_MAP[sc].short,
         deltaPct,
         deltaCpu,
@@ -1020,7 +1060,7 @@
     const frame = document.getElementById("chart-tls-delta");
     frame.innerHTML = svg;
     bindTooltips(frame.querySelector("svg"), tooltips);
-    const byId = Object.fromEntries(rows.map((r, i) => [scs[i], r]));
+    const byId = Object.fromEntries(rows.map((r) => [r.scenario, r]));
     const dRead = byId.crud_read ? fmtPct(byId.crud_read.deltaPct) : "—";
     const dTx = byId.tx_orders ? fmtPct(byId.tx_orders.deltaPct) : "—";
     const dFts = byId.fts_search ? fmtPct(byId.fts_search.deltaPct) : "—";
@@ -1117,6 +1157,7 @@
 
     let winsA = 0, winsB = 0, ties = 0;
     rows.forEach((r) => {
+      if (r.aVal <= 0 || r.bVal <= 0) return;
       const d = Math.max(r.bVal / r.aVal, r.aVal / r.bVal) - 1;
       if (d < tiePct(r.scenario) / 100) ties++;
       else if (r.aVal > r.bVal) winsA++;
@@ -1136,10 +1177,13 @@
       const rMy = getRun(stack, "mysql", arch, sc, "durable");
       const rPg = getRun(stack, "postgres", arch, sc, "durable");
       if (!rMy || !rPg) return null;
-      const ratio = rPg.rps / rMy.rps;
-      const winStr = Math.max(ratio, 1 / ratio) - 1 < tiePct(sc) / 100
-        ? "Empate técnico"
-        : ratio > 1 ? `PostgreSQL ${fmtNum(ratio, 2)}×` : `MySQL ${fmtNum(1 / ratio, 2)}×`;
+      const hasBothPos = rMy.rps > 0 && rPg.rps > 0;
+      const ratio = hasBothPos ? rPg.rps / rMy.rps : 1;
+      const winStr = !hasBothPos
+        ? (rPg.rps > 0 ? "PostgreSQL (MySQL falhou)" : rMy.rps > 0 ? "MySQL (PostgreSQL falhou)" : "Sem dados válidos")
+        : Math.max(ratio, 1 / ratio) - 1 < tiePct(sc) / 100
+          ? "Empate técnico"
+          : ratio > 1 ? `PostgreSQL ${fmtNum(ratio, 2)}×` : `MySQL ${fmtNum(1 / ratio, 2)}×`;
       return {
         label: SCENARIO_MAP[sc].short,
         scenario: sc,
@@ -1176,7 +1220,7 @@
     const rPgRead = getRun(stack, "postgres", arch, "crud_read", "durable");
     const rMyMix = getRun(stack, "mysql", arch, "mixed_workload", "durable");
     const rPgMix = getRun(stack, "postgres", arch, "mixed_workload", "durable");
-    document.getElementById("pg-mysql-caption").innerHTML = rMyRead && rPgRead && rMyMix && rPgMix
+    document.getElementById("pg-mysql-caption").innerHTML = rMyRead && rPgRead && rMyMix && rPgMix && rMyMix.rps > 0
       ? `Divisão nítida em <strong>${STACK_MAP[stack].short} (${TOPO_MAP[arch].short})</strong>: MySQL bate ou empata em OLTP simples (<code>crud_read</code> ${fmtRps(rMyRead.rps)} vs ${fmtRps(rPgRead.rps)}), mas PostgreSQL abre <strong>${fmtNum(rPgMix.rps / rMyMix.rps, 1)}×</strong> no <code>mixed_workload</code> usando ~100 MB menos RAM (~220 vs ~330 MB).`
       : "";
   }
@@ -1334,7 +1378,7 @@
 
     rows.sort((a, b) => {
       if (sortDir === "name") return shortConfigName(a).localeCompare(shortConfigName(b));
-      return sortDir === "desc" ? (b[m1Key] ?? -1) - (a[m1Key] ?? -1) : (a[m1Key] ?? -1) - (b[m1Key] ?? -1);
+      return compareMetric(a, b, m1Key, sortDir);
     });
 
     const m1 = METRIC_META[m1Key], m2 = m2Key ? METRIC_META[m2Key] : null;
@@ -1445,7 +1489,7 @@
         const c = String(va || "").localeCompare(String(vb || ""));
         return tbl.dir === "asc" ? c : -c;
       }
-      return tbl.dir === "asc" ? (va ?? -1) - (vb ?? -1) : (vb ?? -1) - (va ?? -1);
+      return compareMetric(a, b, tbl.col, tbl.dir);
     });
 
     document.getElementById("data-count-label").textContent = `${rows.length} de ${RUNS.length}`;

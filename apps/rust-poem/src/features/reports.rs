@@ -35,66 +35,66 @@ pub struct TopProductsQuery {
     pub limit: Option<i64>,
 }
 
-fn item_from_sqlite(row: &SqliteRow) -> OrderReportItem {
-    OrderReportItem {
-        order_id: row.get("order_id"),
-        quantity: row.get("quantity"),
-        total_cents: row.get("total_cents"),
-        status: row.get("status"),
-        order_created_at: row.get("order_created_at"),
-        user_id: row.get("user_id"),
-        user_name: row.get("user_name"),
-        user_region: row.get("user_region"),
-        product_id: row.get("product_id"),
-        product_sku: row.get("product_sku"),
-        product_name: row.get("product_name"),
-        product_price_cents: row.get("product_price_cents"),
-        category_id: row.get("category_id"),
-        category_slug: row.get("category_slug"),
-        category_name: row.get("category_name"),
-    }
+fn item_from_sqlite(row: &SqliteRow) -> Result<OrderReportItem, sqlx::Error> {
+    Ok(OrderReportItem {
+        order_id: row.try_get("order_id")?,
+        quantity: row.try_get("quantity")?,
+        total_cents: row.try_get("total_cents")?,
+        status: row.try_get("status")?,
+        order_created_at: row.try_get("order_created_at")?,
+        user_id: row.try_get("user_id")?,
+        user_name: row.try_get("user_name")?,
+        user_region: row.try_get("user_region")?,
+        product_id: row.try_get("product_id")?,
+        product_sku: row.try_get("product_sku")?,
+        product_name: row.try_get("product_name")?,
+        product_price_cents: row.try_get("product_price_cents")?,
+        category_id: row.try_get("category_id")?,
+        category_slug: row.try_get("category_slug")?,
+        category_name: row.try_get("category_name")?,
+    })
 }
 
-fn item_from_pg(row: &PgRow) -> OrderReportItem {
-    let created_at: DateTime<Utc> = row.get("order_created_at");
-    OrderReportItem {
-        order_id: row.get("order_id"),
-        quantity: row.get("quantity"),
-        total_cents: row.get("total_cents"),
-        status: row.get("status"),
+fn item_from_pg(row: &PgRow) -> Result<OrderReportItem, sqlx::Error> {
+    let created_at: DateTime<Utc> = row.try_get("order_created_at")?;
+    Ok(OrderReportItem {
+        order_id: row.try_get("order_id")?,
+        quantity: row.try_get("quantity")?,
+        total_cents: row.try_get("total_cents")?,
+        status: row.try_get("status")?,
         order_created_at: format_utc(created_at),
-        user_id: row.get("user_id"),
-        user_name: row.get("user_name"),
-        user_region: row.get("user_region"),
-        product_id: row.get("product_id"),
-        product_sku: row.get("product_sku"),
-        product_name: row.get("product_name"),
-        product_price_cents: row.get("product_price_cents"),
-        category_id: row.get("category_id"),
-        category_slug: row.get("category_slug"),
-        category_name: row.get("category_name"),
-    }
+        user_id: row.try_get("user_id")?,
+        user_name: row.try_get("user_name")?,
+        user_region: row.try_get("user_region")?,
+        product_id: row.try_get("product_id")?,
+        product_sku: row.try_get("product_sku")?,
+        product_name: row.try_get("product_name")?,
+        product_price_cents: row.try_get("product_price_cents")?,
+        category_id: row.try_get("category_id")?,
+        category_slug: row.try_get("category_slug")?,
+        category_name: row.try_get("category_name")?,
+    })
 }
 
-fn item_from_mysql(row: &MySqlRow) -> OrderReportItem {
-    let created_at: NaiveDateTime = row.get("order_created_at");
-    OrderReportItem {
-        order_id: row.get("order_id"),
-        quantity: row.get("quantity"),
-        total_cents: row.get("total_cents"),
-        status: row.get("status"),
+fn item_from_mysql(row: &MySqlRow) -> Result<OrderReportItem, sqlx::Error> {
+    let created_at: NaiveDateTime = row.try_get("order_created_at")?;
+    Ok(OrderReportItem {
+        order_id: row.try_get("order_id")?,
+        quantity: row.try_get("quantity")?,
+        total_cents: row.try_get("total_cents")?,
+        status: row.try_get("status")?,
         order_created_at: format_utc(created_at.and_utc()),
-        user_id: row.get("user_id"),
-        user_name: row.get("user_name"),
-        user_region: row.get("user_region"),
-        product_id: row.get("product_id"),
-        product_sku: row.get("product_sku"),
-        product_name: row.get("product_name"),
-        product_price_cents: row.get("product_price_cents"),
-        category_id: row.get("category_id"),
-        category_slug: row.get("category_slug"),
-        category_name: row.get("category_name"),
-    }
+        user_id: row.try_get("user_id")?,
+        user_name: row.try_get("user_name")?,
+        user_region: row.try_get("user_region")?,
+        product_id: row.try_get("product_id")?,
+        product_sku: row.try_get("product_sku")?,
+        product_name: row.try_get("product_name")?,
+        product_price_cents: row.try_get("product_price_cents")?,
+        category_id: row.try_get("category_id")?,
+        category_slug: row.try_get("category_slug")?,
+        category_name: row.try_get("category_name")?,
+    })
 }
 
 #[handler]
@@ -146,7 +146,9 @@ pub async fn orders_report(
             .bind(offset)
             .fetch_all(read)
             .await?;
-            rows.iter().map(item_from_sqlite).collect()
+            rows.iter()
+                .map(item_from_sqlite)
+                .collect::<Result<Vec<_>, _>>()?
         }
         DbPool::Postgres(pool) => {
             let rows = sqlx::query(
@@ -183,7 +185,9 @@ pub async fn orders_report(
             .bind(offset)
             .fetch_all(pool)
             .await?;
-            rows.iter().map(item_from_pg).collect()
+            rows.iter()
+                .map(item_from_pg)
+                .collect::<Result<Vec<_>, _>>()?
         }
         DbPool::MySql(pool) => {
             let rows = sqlx::query(
@@ -220,7 +224,9 @@ pub async fn orders_report(
             .bind(offset)
             .fetch_all(pool)
             .await?;
-            rows.iter().map(item_from_mysql).collect()
+            rows.iter()
+                .map(item_from_mysql)
+                .collect::<Result<Vec<_>, _>>()?
         }
     };
 
@@ -233,26 +239,26 @@ pub async fn orders_report(
     }))
 }
 
-fn analytics_from_row<R>(row: &R) -> AnalyticsCategoryItem
+fn analytics_from_row<R>(row: &R) -> Result<AnalyticsCategoryItem, sqlx::Error>
 where
     R: Row,
     for<'a> &'a str: sqlx::ColumnIndex<R>,
     for<'a> i64: sqlx::Decode<'a, R::Database> + sqlx::Type<R::Database>,
     for<'a> String: sqlx::Decode<'a, R::Database> + sqlx::Type<R::Database>,
 {
-    AnalyticsCategoryItem {
-        category_id: row.get("category_id"),
-        category_slug: row.get("category_slug"),
-        category_name: row.get("category_name"),
-        order_count: row.get("order_count"),
-        total_units: row.get("total_units"),
-        total_revenue_cents: row.get("total_revenue_cents"),
-        avg_order_cents: row.get("avg_order_cents"),
-        unique_buyers: row.get("unique_buyers"),
-    }
+    Ok(AnalyticsCategoryItem {
+        category_id: row.try_get("category_id")?,
+        category_slug: row.try_get("category_slug")?,
+        category_name: row.try_get("category_name")?,
+        order_count: row.try_get("order_count")?,
+        total_units: row.try_get("total_units")?,
+        total_revenue_cents: row.try_get("total_revenue_cents")?,
+        avg_order_cents: row.try_get("avg_order_cents")?,
+        unique_buyers: row.try_get("unique_buyers")?,
+    })
 }
 
-fn top_product_from_row<R>(row: &R) -> TopProductItem
+fn top_product_from_row<R>(row: &R) -> Result<TopProductItem, sqlx::Error>
 where
     R: Row,
     for<'a> &'a str: sqlx::ColumnIndex<R>,
@@ -260,18 +266,18 @@ where
     for<'a> f64: sqlx::Decode<'a, R::Database> + sqlx::Type<R::Database>,
     for<'a> String: sqlx::Decode<'a, R::Database> + sqlx::Type<R::Database>,
 {
-    TopProductItem {
-        product_id: row.get("product_id"),
-        product_sku: row.get("product_sku"),
-        product_name: row.get("product_name"),
-        category_id: row.get("category_id"),
-        category_slug: row.get("category_slug"),
-        order_count: row.get("order_count"),
-        total_units: row.get("total_units"),
-        total_revenue_cents: row.get("total_revenue_cents"),
-        category_rank: row.get("category_rank"),
-        category_share_pct: row.get("category_share_pct"),
-    }
+    Ok(TopProductItem {
+        product_id: row.try_get("product_id")?,
+        product_sku: row.try_get("product_sku")?,
+        product_name: row.try_get("product_name")?,
+        category_id: row.try_get("category_id")?,
+        category_slug: row.try_get("category_slug")?,
+        order_count: row.try_get("order_count")?,
+        total_units: row.try_get("total_units")?,
+        total_revenue_cents: row.try_get("total_revenue_cents")?,
+        category_rank: row.try_get("category_rank")?,
+        category_share_pct: row.try_get("category_share_pct")?,
+    })
 }
 
 #[handler]
@@ -308,7 +314,9 @@ pub async fn analytics_report(
             .bind(&status)
             .fetch_all(read)
             .await?;
-            rows.iter().map(analytics_from_row).collect()
+            rows.iter()
+                .map(analytics_from_row)
+                .collect::<Result<Vec<_>, _>>()?
         }
         DbPool::Postgres(pool) => {
             let rows = sqlx::query(
@@ -335,7 +343,9 @@ pub async fn analytics_report(
             .bind(&status)
             .fetch_all(pool)
             .await?;
-            rows.iter().map(analytics_from_row).collect()
+            rows.iter()
+                .map(analytics_from_row)
+                .collect::<Result<Vec<_>, _>>()?
         }
         DbPool::MySql(pool) => {
             let rows = sqlx::query(
@@ -362,7 +372,9 @@ pub async fn analytics_report(
             .bind(&status)
             .fetch_all(pool)
             .await?;
-            rows.iter().map(analytics_from_row).collect()
+            rows.iter()
+                .map(analytics_from_row)
+                .collect::<Result<Vec<_>, _>>()?
         }
     };
 
@@ -420,7 +432,9 @@ pub async fn top_products(
             .bind(limit)
             .fetch_all(read)
             .await?;
-            rows.iter().map(top_product_from_row).collect()
+            rows.iter()
+                .map(top_product_from_row)
+                .collect::<Result<Vec<_>, _>>()?
         }
         DbPool::Postgres(pool) => {
             let rows = sqlx::query(
@@ -458,7 +472,9 @@ pub async fn top_products(
             .bind(limit)
             .fetch_all(pool)
             .await?;
-            rows.iter().map(top_product_from_row).collect()
+            rows.iter()
+                .map(top_product_from_row)
+                .collect::<Result<Vec<_>, _>>()?
         }
         DbPool::MySql(pool) => {
             let rows = sqlx::query(
@@ -496,7 +512,9 @@ pub async fn top_products(
             .bind(limit)
             .fetch_all(pool)
             .await?;
-            rows.iter().map(top_product_from_row).collect()
+            rows.iter()
+                .map(top_product_from_row)
+                .collect::<Result<Vec<_>, _>>()?
         }
     };
 

@@ -105,6 +105,8 @@ export class MongoDb {
 export async function createDb(config: Config, options: CreateDbOptions = {}): Promise<MongoDb> {
   const client = new MongoClient(config.databaseUrl, {
     maxPoolSize: config.dbMaxConns,
+    tls: config.dbTls,
+    ...(config.dbTls ? { tlsAllowInvalidCertificates: true } : {}),
   });
   await client.connect();
   const db = new MongoDb(client, client.db(mongoDbNameFromUrl(config.databaseUrl)));

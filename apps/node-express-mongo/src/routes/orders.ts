@@ -119,12 +119,15 @@ export function ordersRouter(db: MongoDb, mockIoUrl: string): Router {
 
   router.post('/', async (req, res) => {
     const base = parseOrderBase((req.body ?? {}) as Record<string, unknown>);
-    const orderId = await db.nextId('orders');
     const session = db.startSession();
     let order!: OrderDoc;
+    let orderId: number | undefined;
     try {
       await session.withTransaction(async () => {
         const product = await reserveProductInTx(db, session, base.productId, base.quantity);
+        if (orderId === undefined) {
+          orderId = await db.nextId('orders');
+        }
         order = await insertOrderInTx(db, session, orderId, base, product.price_cents);
       });
     } finally {
@@ -140,14 +143,17 @@ export function ordersRouter(db: MongoDb, mockIoUrl: string): Router {
     if (rawDelay === null) throw httpError(400, 'Invalid delay_ms');
     const delayMs = Math.min(5000, Math.max(0, rawDelay));
 
-    const orderId = await db.nextId('orders');
     const session = db.startSession();
     let order!: OrderDoc;
     try {
-      await session.withTransaction(async () => {
+      // Run an explicit transaction without withTransaction's automatic retry loop so
+      // external mock-io HTTP calls are never duplicated on transient write conflicts.
+      session.startTransaction();
+      try {
         const product = await reserveProductInTx(db, session, base.productId, base.quantity);
         // External HTTP call runs while the MongoDB multi-document ACID transaction is open.
         const authCode = await authorize(mockIoUrl, delayMs);
+        const orderId = await db.nextId('orders');
         order = await insertOrderInTx(
           db,
           session,
@@ -156,7 +162,16 @@ export function ordersRouter(db: MongoDb, mockIoUrl: string): Router {
           product.price_cents,
           `auth:${authCode}`,
         );
-      });
+        await session.commitTransaction();
+      } catch (err: any) {
+        if (session.inTransaction()) {
+          await session.abortTransaction().catch(() => {});
+        }
+        if (err?.hasErrorLabel?.('TransientTransactionError') || err?.code === 112) {
+          throw httpError(409, 'Transaction write conflict');
+        }
+        throw err;
+      }
     } finally {
       await session.endSession();
     }

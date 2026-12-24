@@ -7,10 +7,11 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 
 import javax.sql.DataSource;
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
-import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -43,14 +44,14 @@ public class DatabaseConfiguration {
         URI uri = URI.create(databaseUrl);
         String username = "";
         String password = "";
-        String userInfo = uri.getUserInfo();
-        if (userInfo != null && !userInfo.isEmpty()) {
-            int colon = userInfo.indexOf(':');
+        String rawUserInfo = uri.getRawUserInfo();
+        if (rawUserInfo != null && !rawUserInfo.isEmpty()) {
+            int colon = rawUserInfo.indexOf(':');
             if (colon >= 0) {
-                username = decode(userInfo.substring(0, colon));
-                password = decode(userInfo.substring(colon + 1));
+                username = percentDecode(rawUserInfo.substring(0, colon));
+                password = percentDecode(rawUserInfo.substring(colon + 1));
             } else {
-                username = decode(userInfo);
+                username = percentDecode(rawUserInfo);
             }
         }
 
@@ -72,25 +73,33 @@ public class DatabaseConfiguration {
             }
             url.append('/').append(database);
 
+            String existingSslMode = removeIgnoreCase(parameters, "sslMode");
             if (tlsExplicit) {
+                removeIgnoreCase(parameters, "useSSL");
                 parameters.put("sslMode", tls ? "REQUIRED" : "DISABLED");
+            } else if (existingSslMode != null && !existingSslMode.isBlank()) {
+                parameters.put("sslMode", existingSslMode);
             } else {
-                parameters.putIfAbsent("sslMode", "DISABLED");
+                parameters.put("sslMode", "DISABLED");
             }
             effectiveTls = !"DISABLED".equalsIgnoreCase(parameters.get("sslMode"));
 
-            parameters.putIfAbsent("allowPublicKeyRetrieval", "true");
-            parameters.putIfAbsent("serverTimezone", "UTC");
-            parameters.putIfAbsent("characterEncoding", "UTF-8");
-            parameters.putIfAbsent("cachePrepStmts", "true");
-            parameters.putIfAbsent("prepStmtCacheSize", "250");
-            parameters.putIfAbsent("prepStmtCacheSqlLimit", "2048");
-            parameters.putIfAbsent("useServerPrepStmts", "true");
-            parameters.putIfAbsent("useLocalSessionState", "true");
-            parameters.putIfAbsent("cacheResultSetMetadata", "true");
-            parameters.putIfAbsent("cacheServerConfiguration", "true");
-            parameters.putIfAbsent("elideSetAutoCommits", "true");
-            parameters.putIfAbsent("maintainTimeStats", "false");
+            putIfAbsentIgnoreCase(parameters, "allowPublicKeyRetrieval", "true");
+            if (!containsKeyIgnoreCase(parameters, "connectionTimeZone")
+                    && !containsKeyIgnoreCase(parameters, "serverTimezone")) {
+                parameters.put("connectionTimeZone", "UTC");
+                putIfAbsentIgnoreCase(parameters, "forceConnectionTimeZoneToSession", "true");
+            }
+            putIfAbsentIgnoreCase(parameters, "characterEncoding", "UTF-8");
+            putIfAbsentIgnoreCase(parameters, "cachePrepStmts", "true");
+            putIfAbsentIgnoreCase(parameters, "prepStmtCacheSize", "250");
+            putIfAbsentIgnoreCase(parameters, "prepStmtCacheSqlLimit", "2048");
+            putIfAbsentIgnoreCase(parameters, "useServerPrepStmts", "true");
+            putIfAbsentIgnoreCase(parameters, "useLocalSessionState", "true");
+            putIfAbsentIgnoreCase(parameters, "cacheResultSetMetadata", "true");
+            putIfAbsentIgnoreCase(parameters, "cacheServerConfiguration", "true");
+            putIfAbsentIgnoreCase(parameters, "elideSetAutoCommits", "true");
+            putIfAbsentIgnoreCase(parameters, "maintainTimeStats", "false");
             if (!parameters.isEmpty()) {
                 url.append('?').append(encodeQuery(parameters));
             }
@@ -102,14 +111,17 @@ public class DatabaseConfiguration {
             }
             url.append('/').append(database);
 
+            String existingSslMode = removeIgnoreCase(parameters, "sslmode");
             if (tlsExplicit) {
                 parameters.put("sslmode", tls ? "require" : "disable");
+            } else if (existingSslMode != null && !existingSslMode.isBlank()) {
+                parameters.put("sslmode", existingSslMode);
             } else {
-                parameters.putIfAbsent("sslmode", "disable");
+                parameters.put("sslmode", "disable");
             }
             effectiveTls = !"disable".equalsIgnoreCase(parameters.get("sslmode"));
 
-            parameters.putIfAbsent("prepareThreshold", "1");
+            putIfAbsentIgnoreCase(parameters, "prepareThreshold", "1");
             if (!parameters.isEmpty()) {
                 url.append('?').append(encodeQuery(parameters));
             }
@@ -130,9 +142,8 @@ public class DatabaseConfiguration {
         config.setUsername(settings.username());
         config.setPassword(settings.password());
         config.setMaximumPoolSize(settings.maxConnections());
-        config.setMinimumIdle(Math.min(4, settings.maxConnections()));
+        config.setMinimumIdle(settings.maxConnections());
         config.setConnectionTimeout(30_000L);
-        config.setIdleTimeout(600_000L);
         config.setMaxLifetime(1_800_000L);
         config.setInitializationFailTimeout(30_000L);
         return new HikariDataSource(config);
@@ -158,8 +169,36 @@ public class DatabaseConfiguration {
         return normalized.equals("true") || normalized.equals("1") || normalized.equals("yes");
     }
 
-    private static String decode(String value) {
-        return URLDecoder.decode(value, StandardCharsets.UTF_8);
+    private static String percentDecode(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        if (value.indexOf('%') < 0) {
+            return value;
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream(value.length());
+        for (int i = 0; i < value.length(); ) {
+            char c = value.charAt(i);
+            if (c == '%' && i + 2 < value.length()) {
+                int hi = Character.digit(value.charAt(i + 1), 16);
+                int lo = Character.digit(value.charAt(i + 2), 16);
+                if (hi >= 0 && lo >= 0) {
+                    out.write((hi << 4) | lo);
+                    i += 3;
+                    continue;
+                }
+            }
+            if (c < 0x80) {
+                out.write(c);
+                i++;
+            } else {
+                int cp = value.codePointAt(i);
+                byte[] bytes = new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8);
+                out.write(bytes, 0, bytes.length);
+                i += Character.charCount(cp);
+            }
+        }
+        return out.toString(StandardCharsets.UTF_8);
     }
 
     private static Map<String, String> parseQuery(String rawQuery) {
@@ -173,12 +212,42 @@ public class DatabaseConfiguration {
             }
             int equals = part.indexOf('=');
             if (equals < 0) {
-                parameters.put(decode(part), "");
+                parameters.put(percentDecode(part), "");
             } else {
-                parameters.put(decode(part.substring(0, equals)), decode(part.substring(equals + 1)));
+                parameters.put(
+                        percentDecode(part.substring(0, equals)),
+                        percentDecode(part.substring(equals + 1)));
             }
         }
         return parameters;
+    }
+
+    private static String removeIgnoreCase(Map<String, String> parameters, String targetKey) {
+        String lastValue = null;
+        Iterator<Map.Entry<String, String>> it = parameters.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, String> entry = it.next();
+            if (entry.getKey().equalsIgnoreCase(targetKey)) {
+                lastValue = entry.getValue();
+                it.remove();
+            }
+        }
+        return lastValue;
+    }
+
+    private static boolean containsKeyIgnoreCase(Map<String, String> parameters, String key) {
+        for (String existingKey : parameters.keySet()) {
+            if (existingKey.equalsIgnoreCase(key)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void putIfAbsentIgnoreCase(Map<String, String> parameters, String key, String value) {
+        if (!containsKeyIgnoreCase(parameters, key)) {
+            parameters.put(key, value);
+        }
     }
 
     private static String encodeQuery(Map<String, String> parameters) {
@@ -187,12 +256,15 @@ public class DatabaseConfiguration {
             if (encoded.length() > 0) {
                 encoded.append('&');
             }
-            encoded.append(URLEncoder.encode(entry.getKey(), StandardCharsets.UTF_8));
+            encoded.append(percentEncode(entry.getKey()));
             if (!entry.getValue().isEmpty()) {
-                encoded.append('=')
-                        .append(URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8));
+                encoded.append('=').append(percentEncode(entry.getValue()));
             }
         }
         return encoded.toString();
+    }
+
+    private static String percentEncode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
     }
 }

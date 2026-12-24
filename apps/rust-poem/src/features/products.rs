@@ -27,54 +27,54 @@ pub struct SearchQuery {
     pub limit: Option<i64>,
 }
 
-fn product_from_sqlite(row: &SqliteRow) -> Product {
-    Product {
-        id: row.get("id"),
-        category_id: row.get("category_id"),
-        sku: row.get("sku"),
-        name: row.get("name"),
-        description: row.get("description"),
-        price_cents: row.get("price_cents"),
-        stock: row.get("stock"),
-        status: row.get("status"),
-        created_at: row.get("created_at"),
-    }
+fn product_from_sqlite(row: &SqliteRow) -> Result<Product, sqlx::Error> {
+    Ok(Product {
+        id: row.try_get("id")?,
+        category_id: row.try_get("category_id")?,
+        sku: row.try_get("sku")?,
+        name: row.try_get("name")?,
+        description: row.try_get("description")?,
+        price_cents: row.try_get("price_cents")?,
+        stock: row.try_get("stock")?,
+        status: row.try_get("status")?,
+        created_at: row.try_get("created_at")?,
+    })
 }
 
-fn product_from_pg(row: &PgRow) -> Product {
-    let created_at: DateTime<Utc> = row.get("created_at");
-    Product {
-        id: row.get("id"),
-        category_id: row.get("category_id"),
-        sku: row.get("sku"),
-        name: row.get("name"),
-        description: row.get("description"),
-        price_cents: row.get("price_cents"),
-        stock: row.get("stock"),
-        status: row.get("status"),
+fn product_from_pg(row: &PgRow) -> Result<Product, sqlx::Error> {
+    let created_at: DateTime<Utc> = row.try_get("created_at")?;
+    Ok(Product {
+        id: row.try_get("id")?,
+        category_id: row.try_get("category_id")?,
+        sku: row.try_get("sku")?,
+        name: row.try_get("name")?,
+        description: row.try_get("description")?,
+        price_cents: row.try_get("price_cents")?,
+        stock: row.try_get("stock")?,
+        status: row.try_get("status")?,
         created_at: format_utc(created_at),
-    }
+    })
 }
 
-fn product_from_mysql(row: &MySqlRow) -> Product {
-    let created_at: NaiveDateTime = row.get("created_at");
-    Product {
-        id: row.get("id"),
-        category_id: row.get("category_id"),
-        sku: row.get("sku"),
-        name: row.get("name"),
-        description: row.get("description"),
-        price_cents: row.get("price_cents"),
-        stock: row.get("stock"),
-        status: row.get("status"),
+fn product_from_mysql(row: &MySqlRow) -> Result<Product, sqlx::Error> {
+    let created_at: NaiveDateTime = row.try_get("created_at")?;
+    Ok(Product {
+        id: row.try_get("id")?,
+        category_id: row.try_get("category_id")?,
+        sku: row.try_get("sku")?,
+        name: row.try_get("name")?,
+        description: row.try_get("description")?,
+        price_cents: row.try_get("price_cents")?,
+        stock: row.try_get("stock")?,
+        status: row.try_get("status")?,
         created_at: format_utc(created_at.and_utc()),
-    }
+    })
 }
 
 fn sanitize_fts5_query(raw: &str) -> String {
     raw.split(|c: char| !c.is_alphanumeric())
         .filter(|tok| !tok.is_empty())
-        .map(|tok| format!("\"{}\"", tok.replace('"', "\"\"")))
+        .map(|tok| format!("\"{tok}\""))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -94,7 +94,7 @@ pub async fn get_product(
             .fetch_optional(read)
             .await?
             .ok_or_else(|| AppError::NotFound("product not found".to_string()))?;
-            product_from_sqlite(&row)
+            product_from_sqlite(&row)?
         }
         DbPool::Postgres(pool) => {
             let row = sqlx::query(
@@ -105,7 +105,7 @@ pub async fn get_product(
             .fetch_optional(pool)
             .await?
             .ok_or_else(|| AppError::NotFound("product not found".to_string()))?;
-            product_from_pg(&row)
+            product_from_pg(&row)?
         }
         DbPool::MySql(pool) => {
             let row = sqlx::query(
@@ -116,7 +116,7 @@ pub async fn get_product(
             .fetch_optional(pool)
             .await?
             .ok_or_else(|| AppError::NotFound("product not found".to_string()))?;
-            product_from_mysql(&row)
+            product_from_mysql(&row)?
         }
     };
 
@@ -141,7 +141,9 @@ pub async fn list_products(
             .bind(offset)
             .fetch_all(read)
             .await?;
-            rows.iter().map(product_from_sqlite).collect()
+            rows.iter()
+                .map(product_from_sqlite)
+                .collect::<Result<Vec<_>, _>>()?
         }
         DbPool::Postgres(pool) => {
             let rows = sqlx::query(
@@ -152,7 +154,9 @@ pub async fn list_products(
             .bind(offset)
             .fetch_all(pool)
             .await?;
-            rows.iter().map(product_from_pg).collect()
+            rows.iter()
+                .map(product_from_pg)
+                .collect::<Result<Vec<_>, _>>()?
         }
         DbPool::MySql(pool) => {
             let rows = sqlx::query(
@@ -163,7 +167,9 @@ pub async fn list_products(
             .bind(offset)
             .fetch_all(pool)
             .await?;
-            rows.iter().map(product_from_mysql).collect()
+            rows.iter()
+                .map(product_from_mysql)
+                .collect::<Result<Vec<_>, _>>()?
         }
     };
 
@@ -180,7 +186,7 @@ pub async fn search_products(
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<ProductSearchResponse>, AppError> {
     let raw_q = query.q.unwrap_or_default();
-    let trimmed = raw_q.trim();
+    let trimmed = raw_q.trim().to_string();
     if trimmed.is_empty() {
         return Err(AppError::BadRequest("query parameter 'q' is required".to_string()));
     }
@@ -188,11 +194,11 @@ pub async fn search_products(
 
     let items: Vec<Product> = match &state.db {
         DbPool::Sqlite { read, .. } => {
-            let fts_query = sanitize_fts5_query(trimmed);
+            let fts_query = sanitize_fts5_query(&trimmed);
             if fts_query.is_empty() {
                 return Ok(Json(ProductSearchResponse {
                     items: Vec::new(),
-                    query: raw_q.clone(),
+                    query: trimmed,
                     count: 0,
                 }));
             }
@@ -208,7 +214,9 @@ pub async fn search_products(
             .bind(limit)
             .fetch_all(read)
             .await?;
-            rows.iter().map(product_from_sqlite).collect()
+            rows.iter()
+                .map(product_from_sqlite)
+                .collect::<Result<Vec<_>, _>>()?
         }
         DbPool::Postgres(pool) => {
             let rows = sqlx::query(
@@ -218,11 +226,13 @@ pub async fn search_products(
                  ORDER BY ts_rank(search_tsv, q) DESC \
                  LIMIT $2",
             )
-            .bind(trimmed)
+            .bind(&trimmed)
             .bind(limit)
             .fetch_all(pool)
             .await?;
-            rows.iter().map(product_from_pg).collect()
+            rows.iter()
+                .map(product_from_pg)
+                .collect::<Result<Vec<_>, _>>()?
         }
         DbPool::MySql(pool) => {
             let rows = sqlx::query(
@@ -231,18 +241,20 @@ pub async fn search_products(
                  WHERE MATCH(name, description) AGAINST(? IN NATURAL LANGUAGE MODE) \
                  LIMIT ?",
             )
-            .bind(trimmed)
+            .bind(&trimmed)
             .bind(limit)
             .fetch_all(pool)
             .await?;
-            rows.iter().map(product_from_mysql).collect()
+            rows.iter()
+                .map(product_from_mysql)
+                .collect::<Result<Vec<_>, _>>()?
         }
     };
 
     let count = items.len();
     Ok(Json(ProductSearchResponse {
         items,
-        query: raw_q,
+        query: trimmed,
         count,
     }))
 }
@@ -301,7 +313,7 @@ pub async fn create_product(
             .bind(&req.status)
             .fetch_one(pool)
             .await?;
-            product_from_pg(&row)
+            product_from_pg(&row)?
         }
         DbPool::MySql(pool) => {
             let now = Utc::now();
@@ -363,7 +375,7 @@ pub async fn update_product(
             .fetch_optional(write)
             .await?
             .ok_or_else(|| AppError::NotFound("product not found".to_string()))?;
-            product_from_sqlite(&row)
+            product_from_sqlite(&row)?
         }
         DbPool::Postgres(pool) => {
             let row = sqlx::query(
@@ -380,9 +392,10 @@ pub async fn update_product(
             .fetch_optional(pool)
             .await?
             .ok_or_else(|| AppError::NotFound("product not found".to_string()))?;
-            product_from_pg(&row)
+            product_from_pg(&row)?
         }
         DbPool::MySql(pool) => {
+            let mut conn = pool.acquire().await?;
             sqlx::query(
                 "UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? \
                  WHERE id = ?",
@@ -393,7 +406,7 @@ pub async fn update_product(
             .bind(req.stock)
             .bind(&req.status)
             .bind(id)
-            .execute(pool)
+            .execute(&mut *conn)
             .await?;
 
             let row = sqlx::query(
@@ -401,10 +414,10 @@ pub async fn update_product(
                  FROM products WHERE id = ?",
             )
             .bind(id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *conn)
             .await?
             .ok_or_else(|| AppError::NotFound("product not found".to_string()))?;
-            product_from_mysql(&row)
+            product_from_mysql(&row)?
         }
     };
 

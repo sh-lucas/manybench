@@ -23,7 +23,6 @@ export interface Db extends Tx {
   readonly driver: DbDriver;
   executeGet<T = any>(sql: string, params?: unknown[]): Promise<T | null>;
   transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
-  streamQuery<T = any>(sql: string, params?: unknown[]): AsyncIterable<T>;
   streamQueryBatch<T = any>(sql: string, params?: unknown[], batchSize?: number): AsyncIterable<T[]>;
   close(): Promise<void>;
 }
@@ -200,14 +199,6 @@ class SqliteDb implements Db {
     });
   }
 
-  async *streamQuery<T = any>(sql: string, params?: unknown[]): AsyncIterable<T> {
-    // Use a fresh Statement per stream so concurrent CSV exports never collide on a busy Statement.
-    const stmt = this.reader.prepare(sql);
-    for (const row of stmt.iterate(...sqliteParams(params))) {
-      yield row as T;
-    }
-  }
-
   async *streamQueryBatch<T = any>(
     sql: string,
     params?: unknown[],
@@ -344,20 +335,6 @@ class PostgresDb implements Db {
     }
   }
 
-  async *streamQuery<T = any>(sql: string, params?: unknown[]): AsyncIterable<T> {
-    const client = await this.pool.connect();
-    const qs = new QueryStream(toPgPlaceholders(sql), params as any[], { batchSize: 2000 });
-    const stream = client.query(qs);
-    try {
-      for await (const row of stream) {
-        yield row as T;
-      }
-    } finally {
-      stream.destroy();
-      client.release();
-    }
-  }
-
   async *streamQueryBatch<T = any>(
     sql: string,
     params?: unknown[],
@@ -367,6 +344,8 @@ class PostgresDb implements Db {
     const qs = new QueryStream(toPgPlaceholders(sql), params as any[], { batchSize: 2000 });
     const stream = client.query(qs);
     const size = Math.max(1, batchSize);
+    let completed = false;
+    let destroyErr: Error | undefined;
     try {
       let batch: T[] = [];
       for await (const row of stream) {
@@ -379,9 +358,17 @@ class PostgresDb implements Db {
       if (batch.length > 0) {
         yield batch;
       }
+      completed = true;
+    } catch (err) {
+      destroyErr = err instanceof Error ? err : new Error(String(err));
+      throw err;
     } finally {
-      stream.destroy();
-      client.release();
+      if (completed) {
+        client.release();
+      } else {
+        stream.destroy();
+        client.release(destroyErr ?? new Error('Postgres query stream aborted before completion'));
+      }
     }
   }
 
@@ -473,20 +460,6 @@ class MysqlDb implements Db {
     }
   }
 
-  async *streamQuery<T = any>(sql: string, params?: unknown[]): AsyncIterable<T> {
-    const conn = await this.pool.getConnection();
-    const rawConn = (conn as unknown as { connection: { query: (s: string, p?: unknown[]) => { stream: (opts?: Record<string, unknown>) => AsyncIterable<T> & { destroy?: () => void } } } }).connection;
-    const stream = rawConn.query(sql, params).stream({ highWaterMark: 1000 });
-    try {
-      for await (const row of stream) {
-        yield row as T;
-      }
-    } finally {
-      stream.destroy?.();
-      conn.release();
-    }
-  }
-
   async *streamQueryBatch<T = any>(
     sql: string,
     params?: unknown[],
@@ -496,6 +469,7 @@ class MysqlDb implements Db {
     const rawConn = (conn as unknown as { connection: { query: (s: string, p?: unknown[]) => { stream: (opts?: Record<string, unknown>) => AsyncIterable<T> & { destroy?: () => void } } } }).connection;
     const stream = rawConn.query(sql, params).stream({ highWaterMark: 1000 });
     const size = Math.max(1, batchSize);
+    let completed = false;
     try {
       let batch: T[] = [];
       for await (const row of stream) {
@@ -508,9 +482,14 @@ class MysqlDb implements Db {
       if (batch.length > 0) {
         yield batch;
       }
+      completed = true;
     } finally {
-      stream.destroy?.();
-      conn.release();
+      if (completed) {
+        conn.release();
+      } else {
+        stream.destroy?.();
+        conn.destroy();
+      }
     }
   }
 
@@ -560,6 +539,8 @@ export async function createDb(config: Config): Promise<Db> {
     if (dbPath !== ':memory:' && config.sqliteCheckpointIntervalMs > 0) {
       ckptConn = new Database(dbPath);
       ckptConn.pragma('busy_timeout = 5000');
+      ckptConn.pragma(`synchronous = ${config.sqliteSyncMode}`);
+      ckptConn.pragma('journal_size_limit = 67108864');
     }
 
     return new SqliteDb(writer, reader, ckptConn, config.sqliteCheckpointIntervalMs);

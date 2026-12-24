@@ -124,8 +124,8 @@ async fn execute_order_tx(
                 }
             };
 
-            let price_cents: i32 = row.get("price_cents");
-            let stock: i32 = row.get("stock");
+            let price_cents: i32 = row.try_get("price_cents")?;
+            let stock: i32 = row.try_get("stock")?;
             if stock < quantity {
                 let _ = tx.rollback().await;
                 return Err(AppError::Conflict("insufficient stock".to_string()));
@@ -200,8 +200,8 @@ async fn execute_order_tx(
                 }
             };
 
-            let price_cents: i32 = row.get("price_cents");
-            let stock: i32 = row.get("stock");
+            let price_cents: i32 = row.try_get("price_cents")?;
+            let stock: i32 = row.try_get("stock")?;
             if stock < quantity {
                 let _ = tx.rollback().await;
                 return Err(AppError::Conflict("insufficient stock".to_string()));
@@ -245,15 +245,15 @@ async fn execute_order_tx(
             .fetch_one(&mut *tx)
             .await?;
 
-            let created_at: DateTime<Utc> = row.get("created_at");
+            let created_at: DateTime<Utc> = row.try_get("created_at")?;
             let order = Order {
-                id: row.get("id"),
-                user_id: row.get("user_id"),
-                product_id: row.get("product_id"),
-                quantity: row.get("quantity"),
-                total_cents: row.get("total_cents"),
-                status: row.get("status"),
-                notes: row.get("notes"),
+                id: row.try_get("id")?,
+                user_id: row.try_get("user_id")?,
+                product_id: row.try_get("product_id")?,
+                quantity: row.try_get("quantity")?,
+                total_cents: row.try_get("total_cents")?,
+                status: row.try_get("status")?,
+                notes: row.try_get("notes")?,
                 created_at: format_utc(created_at),
             };
 
@@ -276,8 +276,8 @@ async fn execute_order_tx(
                 }
             };
 
-            let price_cents: i32 = row.get("price_cents");
-            let stock: i32 = row.get("stock");
+            let price_cents: i32 = row.try_get("price_cents")?;
+            let stock: i32 = row.try_get("stock")?;
             if stock < quantity {
                 let _ = tx.rollback().await;
                 return Err(AppError::Conflict("insufficient stock".to_string()));

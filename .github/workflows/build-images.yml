@@ -20,56 +20,60 @@ permissions:
   packages: write
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - name: Filter build targets
+        id: set-matrix
+        env:
+          TARGETS: ${{ inputs.targets }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          ALL_TARGETS = [
+              {"name": "mock-io", "context": ".", "dockerfile": "bench/Dockerfile.mock-io", "path_check": "bench/Dockerfile.mock-io"},
+              {"name": "seeder", "context": ".", "dockerfile": "bench/Dockerfile.seeder", "path_check": "bench/Dockerfile.seeder"},
+              {"name": "go-stdlib", "context": "apps/go-stdlib", "dockerfile": "apps/go-stdlib/Dockerfile", "path_check": "apps/go-stdlib/Dockerfile"},
+              {"name": "go-stdlib-cgo", "context": "apps/go-stdlib-cgo", "dockerfile": "apps/go-stdlib-cgo/Dockerfile", "path_check": "apps/go-stdlib-cgo/Dockerfile"},
+              {"name": "go-gin", "context": "apps/go-gin", "dockerfile": "apps/go-gin/Dockerfile", "path_check": "apps/go-gin/Dockerfile"},
+              {"name": "rust-poem", "context": "apps/rust-poem", "dockerfile": "apps/rust-poem/Dockerfile", "path_check": "apps/rust-poem/Dockerfile"},
+              {"name": "rust-poem-rusqlite", "context": "apps/rust-poem-rusqlite", "dockerfile": "apps/rust-poem-rusqlite/Dockerfile", "path_check": "apps/rust-poem-rusqlite/Dockerfile"},
+              {"name": "node-express", "context": "apps/node-express", "dockerfile": "apps/node-express/Dockerfile", "path_check": "apps/node-express/Dockerfile"},
+              {"name": "node-nestjs", "context": "apps/node-nestjs", "dockerfile": "apps/node-nestjs/Dockerfile", "path_check": "apps/node-nestjs/Dockerfile"},
+              {"name": "java-spring", "context": "apps/java-spring", "dockerfile": "apps/java-spring/Dockerfile", "path_check": "apps/java-spring/Dockerfile"},
+              {"name": "node-express-mongo", "context": "apps/node-express-mongo", "dockerfile": "apps/node-express-mongo/Dockerfile", "path_check": "apps/node-express-mongo/Dockerfile"},
+          ]
+
+          raw = (os.environ.get("TARGETS") or "").strip()
+          if not raw or raw.lower() == "all":
+              selected = ALL_TARGETS
+          else:
+              wanted = [t.strip() for t in raw.split(",") if t.strip()]
+              known = {t["name"] for t in ALL_TARGETS}
+              unknown = [t for t in wanted if t not in known]
+              if unknown:
+                  print(f"Unknown target(s): {', '.join(unknown)}. Valid: {', '.join(sorted(known))}", file=sys.stderr)
+                  sys.exit(1)
+              wanted_set = set(wanted)
+              selected = [t for t in ALL_TARGETS if t["name"] in wanted_set]
+              if not selected:
+                  print("No targets selected", file=sys.stderr)
+                  sys.exit(1)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"matrix={json.dumps({'include': selected}, separators=(',', ':'))}\n")
+          print("Selected targets:", ", ".join(t["name"] for t in selected))
+          PY
+
   build:
+    needs: plan
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: mock-io
-            context: .
-            dockerfile: bench/Dockerfile.mock-io
-            path_check: bench/Dockerfile.mock-io
-          - name: seeder
-            context: .
-            dockerfile: bench/Dockerfile.seeder
-            path_check: bench/Dockerfile.seeder
-          - name: go-stdlib
-            context: apps/go-stdlib
-            dockerfile: apps/go-stdlib/Dockerfile
-            path_check: apps/go-stdlib/Dockerfile
-          - name: go-stdlib-cgo
-            context: apps/go-stdlib-cgo
-            dockerfile: apps/go-stdlib-cgo/Dockerfile
-            path_check: apps/go-stdlib-cgo/Dockerfile
-          - name: go-gin
-            context: apps/go-gin
-            dockerfile: apps/go-gin/Dockerfile
-            path_check: apps/go-gin/Dockerfile
-          - name: rust-poem
-            context: apps/rust-poem
-            dockerfile: apps/rust-poem/Dockerfile
-            path_check: apps/rust-poem/Dockerfile
-          - name: rust-poem-rusqlite
-            context: apps/rust-poem-rusqlite
-            dockerfile: apps/rust-poem-rusqlite/Dockerfile
-            path_check: apps/rust-poem-rusqlite/Dockerfile
-          - name: node-express
-            context: apps/node-express
-            dockerfile: apps/node-express/Dockerfile
-            path_check: apps/node-express/Dockerfile
-          - name: node-nestjs
-            context: apps/node-nestjs
-            dockerfile: apps/node-nestjs/Dockerfile
-            path_check: apps/node-nestjs/Dockerfile
-          - name: java-spring
-            context: apps/java-spring
-            dockerfile: apps/java-spring/Dockerfile
-            path_check: apps/java-spring/Dockerfile
-          - name: node-express-mongo
-            context: apps/node-express-mongo
-            dockerfile: apps/node-express-mongo/Dockerfile
-            path_check: apps/node-express-mongo/Dockerfile
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
 
     steps:
       - name: Checkout
@@ -83,6 +87,32 @@ jobs:
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Compute image tags
+        id: meta
+        if: steps.check.outputs.exists == 'true'
+        env:
+          OWNER: ${{ github.repository_owner }}
+          IMAGE_NAME: ${{ matrix.name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          BASE="ghcr.io/${OWNER,,}/manybench/${IMAGE_NAME}"
+          TAGS="${BASE}:${SHA}"
+          if [ "$REF" = "refs/heads/main" ]; then
+            TAGS="${TAGS}"$'\n'"${BASE}:latest"
+          elif [ -n "$REF_NAME" ]; then
+            SAFE_BRANCH="$(printf '%s' "$REF_NAME" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9._-]/-/g; s/^-*//; s/-*$//' | cut -c1-128)"
+            if [ -n "$SAFE_BRANCH" ] && [ "$SAFE_BRANCH" != "latest" ]; then
+              TAGS="${TAGS}"$'\n'"${BASE}:${SAFE_BRANCH}"
+            fi
+          fi
+          {
+            echo "tags<<EOF"
+            echo "$TAGS"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
         if: steps.check.outputs.exists == 'true'
@@ -104,8 +134,6 @@ jobs:
           file: ${{ matrix.dockerfile }}
           platforms: linux/arm64
           push: true
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/manybench/${{ matrix.name }}:latest
-            ghcr.io/${{ github.repository_owner }}/manybench/${{ matrix.name }}:${{ github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}

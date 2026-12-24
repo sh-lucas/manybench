@@ -86,6 +86,16 @@ export class ProductsService {
   ) {}
 
   async findById(id: number): Promise<ProductResponse> {
+    if (this.config.dbDriver === 'sqlite') {
+      const row = this.databaseService.sqliteReadGet(
+        `SELECT ${PRODUCT_COLUMNS} FROM products WHERE id = ?`,
+        [id],
+      );
+      if (!row) {
+        throw new NotFoundException(`Product ${id} not found`);
+      }
+      return mapRowToResponse(row);
+    }
     const product = await this.productRepo.findOneBy({ id });
     if (!product) {
       throw new NotFoundException(`Product ${id} not found`);
@@ -99,6 +109,17 @@ export class ProductsService {
   ): Promise<{ items: ProductResponse[]; limit: number; offset: number }> {
     const limit = clampInt(limitRaw, 20, 1, 100);
     const offset = clampInt(offsetRaw, 0, 0, Number.MAX_SAFE_INTEGER);
+    if (this.config.dbDriver === 'sqlite') {
+      const rows = this.databaseService.sqliteReadAll(
+        `SELECT ${PRODUCT_COLUMNS} FROM products ORDER BY id ASC LIMIT ? OFFSET ?`,
+        [limit, offset],
+      );
+      return {
+        items: rows.map(mapRowToResponse),
+        limit,
+        offset,
+      };
+    }
     const products = await this.productRepo.find({
       order: { id: 'ASC' },
       take: limit,
@@ -112,21 +133,96 @@ export class ProductsService {
   }
 
   async create(dto: CreateProductDto): Promise<ProductResponse> {
-    const entity = this.productRepo.create({
-      categoryId: dto.category_id,
+    const status = dto.status ?? 'active';
+    const now = new Date();
+    const isoCreatedAt = now.toISOString();
+    const dbCreatedAt = formatDbTimestamp(this.config.dbDriver, now);
+
+    if (this.config.dbDriver === 'sqlite') {
+      const rows = (await this.databaseService.runSqliteWriteExclusive(() =>
+        this.dataSource.query(
+          `INSERT INTO products (category_id, sku, name, description, price_cents, stock, status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           RETURNING id`,
+          [
+            dto.category_id,
+            dto.sku,
+            dto.name,
+            dto.description,
+            dto.price_cents,
+            dto.stock,
+            status,
+            dbCreatedAt,
+          ],
+        ),
+      )) as Array<{ id: number | string }>;
+      return {
+        id: Number(rows[0].id),
+        category_id: dto.category_id,
+        sku: dto.sku,
+        name: dto.name,
+        description: dto.description,
+        price_cents: dto.price_cents,
+        stock: dto.stock,
+        status,
+        created_at: isoCreatedAt,
+      };
+    }
+
+    if (this.config.dbDriver === 'postgres') {
+      const rows = (await this.dataSource.query(
+        `INSERT INTO products (category_id, sku, name, description, price_cents, stock, status, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING id, created_at`,
+        [
+          dto.category_id,
+          dto.sku,
+          dto.name,
+          dto.description,
+          dto.price_cents,
+          dto.stock,
+          status,
+          dbCreatedAt,
+        ],
+      )) as Array<{ id: number | string; created_at: unknown }>;
+      return {
+        id: Number(rows[0].id),
+        category_id: dto.category_id,
+        sku: dto.sku,
+        name: dto.name,
+        description: dto.description,
+        price_cents: dto.price_cents,
+        stock: dto.stock,
+        status,
+        created_at: normalizeTimestamp(rows[0].created_at),
+      };
+    }
+
+    const result = (await this.dataSource.query(
+      `INSERT INTO products (category_id, sku, name, description, price_cents, stock, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        dto.category_id,
+        dto.sku,
+        dto.name,
+        dto.description,
+        dto.price_cents,
+        dto.stock,
+        status,
+        dbCreatedAt,
+      ],
+    )) as { insertId?: number | string };
+    return {
+      id: Number(result.insertId),
+      category_id: dto.category_id,
       sku: dto.sku,
       name: dto.name,
       description: dto.description,
-      priceCents: dto.price_cents,
+      price_cents: dto.price_cents,
       stock: dto.stock,
-      status: dto.status ?? 'active',
-      createdAt: formatDbTimestamp(this.config.dbDriver),
-    });
-    const saved =
-      this.config.dbDriver === 'sqlite'
-        ? await this.databaseService.runSqliteWriteExclusive(() => this.productRepo.save(entity))
-        : await this.productRepo.save(entity);
-    return mapEntityToResponse(saved);
+      status,
+      created_at: isoCreatedAt,
+    };
   }
 
   async update(id: number, dto: UpdateProductDto): Promise<ProductResponse> {
@@ -148,6 +244,16 @@ export class ProductsService {
     addField('status', dto.status);
 
     if (setClauses.length === 0) {
+      if (this.config.dbDriver === 'sqlite') {
+        const row = this.databaseService.sqliteReadGet(
+          `SELECT ${PRODUCT_COLUMNS} FROM products WHERE id = ?`,
+          [id],
+        );
+        if (!row) {
+          throw new NotFoundException(`Product ${id} not found`);
+        }
+        return mapRowToResponse(row);
+      }
       const placeholder = isPostgres ? '$1' : '?';
       const rows = (await this.dataSource.query(
         `SELECT ${PRODUCT_COLUMNS} FROM products WHERE id = ${placeholder}`,
@@ -219,7 +325,7 @@ export class ProductsService {
       if (matchQuery.length === 0) {
         return { items: [], query, count: 0 };
       }
-      rows = await this.dataSource.query(
+      rows = this.databaseService.sqliteReadAll(
         `SELECT ${PRODUCT_COLUMNS_P} FROM products_fts f JOIN products p ON p.id = f.rowid WHERE products_fts MATCH ? ORDER BY bm25(products_fts) LIMIT ?`,
         [matchQuery, limit],
       );

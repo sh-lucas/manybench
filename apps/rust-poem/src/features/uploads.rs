@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
 use poem::{
-    Body, Response, handler,
+    Body, Response,
+    error::ReadBodyError,
+    handler,
     http::{HeaderMap, StatusCode, header},
     web::{Data, Json, Path},
 };
@@ -38,31 +40,33 @@ pub async fn upload_file(
     let bytes = body
         .into_bytes_limit(MAX_UPLOAD_BYTES)
         .await
-        .map_err(|e| {
-            let msg = e.to_string();
-            let lower = msg.to_ascii_lowercase();
-            if lower.contains("limit") || lower.contains("too large") || lower.contains("payload") {
+        .map_err(|e| match e {
+            ReadBodyError::PayloadTooLarge => {
                 AppError::PayloadTooLarge("upload exceeds 10 MB limit".to_string())
-            } else {
-                AppError::BadRequest(format!("failed to read upload body: {msg}"))
             }
+            other => AppError::BadRequest(format!("failed to read upload body: {other}")),
         })?;
 
     let size_bytes = bytes.len() as i64;
     let sha256 = hex::encode(Sha256::digest(&bytes));
 
     let upload_dir = PathBuf::from(&state.config.upload_dir);
-    tokio::fs::create_dir_all(&upload_dir)
-        .await
-        .map_err(|e| AppError::Internal(format!("failed to create upload dir: {e}")))?;
-
     let storage_name = format!("{}.bin", Uuid::new_v4());
     let storage_path = upload_dir.join(&storage_name);
     let storage_path_str = storage_path.to_string_lossy().to_string();
 
-    tokio::fs::write(&storage_path, &bytes)
-        .await
-        .map_err(|e| AppError::Internal(format!("failed to write upload file: {e}")))?;
+    if let Err(e) = tokio::fs::write(&storage_path, &bytes).await {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            tokio::fs::create_dir_all(&upload_dir)
+                .await
+                .map_err(|err| AppError::Internal(format!("failed to create upload dir: {err}")))?;
+            tokio::fs::write(&storage_path, &bytes)
+                .await
+                .map_err(|err| AppError::Internal(format!("failed to write upload file: {err}")))?;
+        } else {
+            return Err(AppError::Internal(format!("failed to write upload file: {e}")));
+        }
+    }
 
     let created_at = now_rfc3339();
     let id_res = match &state.db {
@@ -93,7 +97,7 @@ pub async fn upload_file(
             .bind(&storage_path_str)
             .fetch_one(pool)
             .await
-            .map(|r| r.get::<i64, _>("id"))
+            .and_then(|r| r.try_get::<i64, _>("id"))
         }
         DbPool::MySql(pool) => {
             sqlx::query(
@@ -143,7 +147,7 @@ pub async fn delete_upload(
                 .fetch_optional(write)
                 .await?;
             let path = match row {
-                Some(r) => r.get::<String, _>("storage_path"),
+                Some(r) => r.try_get::<String, _>("storage_path")?,
                 None => return Err(AppError::NotFound("upload not found".to_string())),
             };
             Some(path)
@@ -154,7 +158,7 @@ pub async fn delete_upload(
                 .fetch_optional(pool)
                 .await?;
             let path = match row {
-                Some(r) => r.get::<String, _>("storage_path"),
+                Some(r) => r.try_get::<String, _>("storage_path")?,
                 None => return Err(AppError::NotFound("upload not found".to_string())),
             };
             Some(path)
@@ -166,7 +170,7 @@ pub async fn delete_upload(
                 .fetch_optional(&mut *tx)
                 .await?;
             let path = match row {
-                Some(r) => r.get::<String, _>("storage_path"),
+                Some(r) => r.try_get::<String, _>("storage_path")?,
                 None => {
                     let _ = tx.rollback().await;
                     return Err(AppError::NotFound("upload not found".to_string()));

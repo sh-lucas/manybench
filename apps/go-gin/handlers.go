@@ -13,7 +13,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -80,7 +79,7 @@ func (a *App) handleGetProduct(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load product"})
 		return
 	}
 	c.JSON(http.StatusOK, p)
@@ -96,7 +95,7 @@ func (a *App) handleListProducts(c *gin.Context) {
 		a.rebind("SELECT "+productCols+" FROM products ORDER BY id ASC LIMIT ? OFFSET ?"),
 		limit, offset)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list products"})
 		return
 	}
 	defer rows.Close()
@@ -105,13 +104,13 @@ func (a *App) handleListProducts(c *gin.Context) {
 	for rows.Next() {
 		p, err := scanProduct(rows)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to scan products"})
 			return
 		}
 		items = append(items, p)
 	}
 	if err := rows.Err(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list products"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -134,7 +133,7 @@ type productCreateInput struct {
 func (a *App) handleCreateProduct(c *gin.Context) {
 	var in productCreateInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
 	if in.Status == "" {
@@ -145,7 +144,7 @@ func (a *App) handleCreateProduct(c *gin.Context) {
 	id, err := insertReturningID(c.Request.Context(), a.writeExecer(), a.driver, query,
 		in.CategoryID, in.SKU, in.Name, in.Description, in.PriceCents, in.Stock, in.Status, a.timeValue(now))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create product"})
 		return
 	}
 	p := Product{
@@ -177,7 +176,7 @@ func (a *App) handleUpdateProduct(c *gin.Context) {
 	}
 	var in productUpdateInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
 	ctx := c.Request.Context()
@@ -187,11 +186,11 @@ func (a *App) handleUpdateProduct(c *gin.Context) {
 	var p Product
 	var err error
 	if a.driver == "mysql" {
-		_, err = a.writeDB().ExecContext(ctx,
+		_, err = a.writeExecer().ExecContext(ctx,
 			"UPDATE products SET name = ?, description = ?, price_cents = ?, stock = ?, status = ? WHERE id = ?",
 			in.Name, in.Description, in.PriceCents, in.Stock, in.Status, id)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update product"})
 			return
 		}
 		row := a.writeExecer().QueryRowContext(ctx,
@@ -208,7 +207,7 @@ func (a *App) handleUpdateProduct(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update product"})
 		return
 	}
 	c.JSON(http.StatusOK, p)
@@ -219,15 +218,15 @@ func (a *App) handleDeleteProduct(c *gin.Context) {
 	if !ok {
 		return
 	}
-	res, err := a.writeDB().ExecContext(c.Request.Context(),
+	res, err := a.writeExecer().ExecContext(c.Request.Context(),
 		a.rebind("DELETE FROM products WHERE id = ?"), id)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete product"})
 		return
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete product"})
 		return
 	}
 	if n == 0 {
@@ -279,20 +278,20 @@ func (a *App) handleSearchProducts(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "search failed"})
 		return
 	}
 	defer rows.Close()
 	for rows.Next() {
 		p, err := scanProduct(rows)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to scan products"})
 			return
 		}
 		items = append(items, p)
 	}
 	if err := rows.Err(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "search failed"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -322,7 +321,7 @@ func (a *App) lockProductInTx(ctx *gin.Context, tx *writeTx, productID int64) (i
 func (a *App) handleCreateOrder(c *gin.Context) {
 	var in orderInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
 	if in.Quantity < 1 {
@@ -332,7 +331,7 @@ func (a *App) handleCreateOrder(c *gin.Context) {
 	ctx := c.Request.Context()
 	tx, err := a.beginWriteTx(ctx)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to begin transaction"})
 		return
 	}
 	defer tx.Rollback()
@@ -343,7 +342,7 @@ func (a *App) handleCreateOrder(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to lock product"})
 		return
 	}
 	if stock < in.Quantity {
@@ -351,7 +350,7 @@ func (a *App) handleCreateOrder(c *gin.Context) {
 		return
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE products SET stock = stock - ? WHERE id = ?", in.Quantity, in.ProductID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to decrement stock"})
 		return
 	}
 	total := price * in.Quantity
@@ -360,11 +359,11 @@ func (a *App) handleCreateOrder(c *gin.Context) {
 	id, err := insertReturningID(ctx, tx, a.driver, query,
 		in.UserID, in.ProductID, in.Quantity, total, in.Notes, a.timeValue(now))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create order"})
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to commit transaction"})
 		return
 	}
 	order := Order{
@@ -390,7 +389,7 @@ type orderWithIOInput struct {
 func (a *App) handleCreateOrderWithIO(c *gin.Context) {
 	var in orderWithIOInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
 	if in.Quantity < 1 {
@@ -406,7 +405,7 @@ func (a *App) handleCreateOrderWithIO(c *gin.Context) {
 	ctx := c.Request.Context()
 	tx, err := a.beginWriteTx(ctx)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to begin transaction"})
 		return
 	}
 	defer tx.Rollback()
@@ -417,7 +416,7 @@ func (a *App) handleCreateOrderWithIO(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to lock product"})
 		return
 	}
 	if stock < in.Quantity {
@@ -425,34 +424,30 @@ func (a *App) handleCreateOrderWithIO(c *gin.Context) {
 		return
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE products SET stock = stock - ? WHERE id = ?", in.Quantity, in.ProductID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to decrement stock"})
 		return
 	}
 
 	// Perform the external HTTP call while the write transaction is still open.
-	u, err := url.Parse(a.mockIOURL)
-	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid MOCK_IO_URL"})
-		return
-	}
+	u := *a.mockIOURL
 	q := u.Query()
 	q.Set("delay_ms", strconv.Itoa(delayMs))
 	u.RawQuery = q.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to create mock io request"})
 		return
 	}
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadGateway, gin.H{"error": "mock io request failed"})
 		return
 	}
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	resp.Body.Close()
 	if readErr != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": readErr.Error()})
+		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to read mock io response"})
 		return
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -474,11 +469,11 @@ func (a *App) handleCreateOrderWithIO(c *gin.Context) {
 	id, err := insertReturningID(ctx, tx, a.driver, query,
 		in.UserID, in.ProductID, in.Quantity, total, notes, a.timeValue(now))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to insert order"})
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to commit transaction"})
 		return
 	}
 	order := Order{
@@ -551,7 +546,7 @@ func (a *App) handleOrderReport(c *gin.Context) {
 	rows, err := a.queryRead(c.Request.Context(), a.rebind(query),
 		region, categorySlug, status, limit, offset)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to run report query"})
 		return
 	}
 	defer rows.Close()
@@ -577,14 +572,14 @@ func (a *App) handleOrderReport(c *gin.Context) {
 			&it.CategorySlug,
 			&it.CategoryName,
 		); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to scan report rows"})
 			return
 		}
 		it.OrderCreatedAt = createdAt.String()
 		items = append(items, it)
 	}
 	if err := rows.Err(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to run report query"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -641,7 +636,7 @@ func (a *App) handleAnalyticsReport(c *gin.Context) {
 
 	rows, err := a.queryRead(c.Request.Context(), a.rebind(query), region, status)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to run analytics query"})
 		return
 	}
 	defer rows.Close()
@@ -659,13 +654,13 @@ func (a *App) handleAnalyticsReport(c *gin.Context) {
 			&cat.AvgOrderCents,
 			&cat.UniqueBuyers,
 		); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to scan analytics rows"})
 			return
 		}
 		categories = append(categories, cat)
 	}
 	if err := rows.Err(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to run analytics query"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -738,7 +733,7 @@ func (a *App) handleTopProductsReport(c *gin.Context) {
 
 	rows, err := a.queryRead(c.Request.Context(), a.rebind(query), tier, limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to run top-products query"})
 		return
 	}
 	defer rows.Close()
@@ -758,13 +753,13 @@ func (a *App) handleTopProductsReport(c *gin.Context) {
 			&it.CategoryRank,
 			&it.CategorySharePct,
 		); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to scan top-products rows"})
 			return
 		}
 		items = append(items, it)
 	}
 	if err := rows.Err(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to run top-products query"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -797,7 +792,7 @@ func (a *App) handleExportOrdersCSV(c *gin.Context) {
 
 	rows, err := a.queryRead(c.Request.Context(), a.rebind(query), limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to export orders"})
 		return
 	}
 	defer rows.Close()
@@ -810,12 +805,15 @@ func (a *App) handleExportOrdersCSV(c *gin.Context) {
 	bw := bufio.NewWriterSize(c.Writer, 64*1024)
 	cw := csv.NewWriter(bw)
 
-	_ = cw.Write([]string{
+	if err := cw.Write([]string{
 		"order_id", "user_email", "user_region", "category_slug", "product_sku",
 		"product_name", "quantity", "total_cents", "status", "created_at",
-	})
+	}); err != nil {
+		log.Printf("csv export header error: %v", err)
+		return
+	}
 
-	rowCount := 0
+	rec := make([]string, 10)
 	for rows.Next() {
 		var (
 			orderID      int64
@@ -842,53 +840,37 @@ func (a *App) handleExportOrdersCSV(c *gin.Context) {
 			&createdAt,
 		); err != nil {
 			log.Printf("csv export scan error: %v", err)
-			return
+			break
 		}
-		if err := cw.Write([]string{
-			strconv.FormatInt(orderID, 10),
-			userEmail,
-			userRegion,
-			categorySlug,
-			productSKU,
-			productName,
-			strconv.FormatInt(quantity, 10),
-			strconv.FormatInt(totalCents, 10),
-			status,
-			createdAt.String(),
-		}); err != nil {
+		rec[0] = strconv.FormatInt(orderID, 10)
+		rec[1] = userEmail
+		rec[2] = userRegion
+		rec[3] = categorySlug
+		rec[4] = productSKU
+		rec[5] = productName
+		rec[6] = strconv.FormatInt(quantity, 10)
+		rec[7] = strconv.FormatInt(totalCents, 10)
+		rec[8] = status
+		rec[9] = createdAt.String()
+		if err := cw.Write(rec); err != nil {
 			log.Printf("csv export write error: %v", err)
-			return
-		}
-		rowCount++
-		if rowCount%512 == 0 {
-			cw.Flush()
-			bw.Flush()
-			if f, ok := c.Writer.(http.Flusher); ok {
-				f.Flush()
-			}
+			break
 		}
 	}
-	if err := rows.Err(); err != nil {
+	if err := rows.Err(); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		log.Printf("csv export rows error: %v", err)
 	}
 	cw.Flush()
-	bw.Flush()
-	if f, ok := c.Writer.(http.Flusher); ok {
-		f.Flush()
+	if err := cw.Error(); err != nil {
+		log.Printf("csv export flush error: %v", err)
+	}
+	if err := bw.Flush(); err != nil {
+		log.Printf("csv export buffer flush error: %v", err)
 	}
 }
 
 func (a *App) handleUpload(c *gin.Context) {
 	if c.Request.ContentLength > maxUploadBytes {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "file too large"})
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(c.Request.Body, maxUploadBytes+1))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	if len(data) > maxUploadBytes {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "file too large"})
 		return
 	}
@@ -902,33 +884,45 @@ func (a *App) handleUpload(c *gin.Context) {
 		contentType = "application/octet-stream"
 	}
 
-	sum := sha256.Sum256(data)
-	digest := hex.EncodeToString(sum[:])
-
 	idBytes := make([]byte, 16)
 	if _, err := rand.Read(idBytes); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate upload id"})
 		return
 	}
 	uniqueID := hex.EncodeToString(idBytes)
 
-	if err := os.MkdirAll(a.uploadDir, 0o755); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
 	storagePath := filepath.Join(a.uploadDir, uniqueID+".bin")
-	if err := os.WriteFile(storagePath, data, 0o644); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	f, err := os.OpenFile(storagePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to write upload"})
 		return
 	}
 
+	hasher := sha256.New()
+	sizeBytes, copyErr := io.Copy(
+		io.MultiWriter(f, hasher),
+		io.LimitReader(c.Request.Body, maxUploadBytes+1),
+	)
+	closeErr := f.Close()
+	if copyErr != nil || closeErr != nil {
+		_ = os.Remove(storagePath)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to write upload"})
+		return
+	}
+	if sizeBytes > maxUploadBytes {
+		_ = os.Remove(storagePath)
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "file too large"})
+		return
+	}
+
+	digest := hex.EncodeToString(hasher.Sum(nil))
 	now := time.Now().UTC()
 	query := a.rebind("INSERT INTO media_files (filename, content_type, size_bytes, sha256, storage_path, created_at) VALUES (?, ?, ?, ?, ?, ?)")
 	id, err := insertReturningID(c.Request.Context(), a.writeExecer(), a.driver, query,
-		filename, contentType, int64(len(data)), digest, storagePath, a.timeValue(now))
+		filename, contentType, sizeBytes, digest, storagePath, a.timeValue(now))
 	if err != nil {
 		_ = os.Remove(storagePath)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save upload metadata"})
 		return
 	}
 
@@ -936,7 +930,7 @@ func (a *App) handleUpload(c *gin.Context) {
 		"id":           id,
 		"filename":     filename,
 		"content_type": contentType,
-		"size_bytes":   len(data),
+		"size_bytes":   sizeBytes,
 		"sha256":       digest,
 	})
 }
@@ -948,25 +942,39 @@ func (a *App) handleDeleteUpload(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	var storagePath string
-	err := a.writeExecer().QueryRowContext(ctx,
-		a.rebind("SELECT storage_path FROM media_files WHERE id = ?"), id).Scan(&storagePath)
-	if errors.Is(err, sql.ErrNoRows) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "upload not found"})
-		return
-	}
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	res, err := a.writeDB().ExecContext(ctx,
-		a.rebind("DELETE FROM media_files WHERE id = ?"), id)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if n, err := res.RowsAffected(); err == nil && n == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "upload not found"})
-		return
+	if a.driver == "mysql" {
+		err := a.queryRowRead(ctx, "SELECT storage_path FROM media_files WHERE id = ?", id).Scan(&storagePath)
+		if errors.Is(err, sql.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "upload not found"})
+			return
+		}
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load upload"})
+			return
+		}
+		res, err := a.writeExecer().ExecContext(ctx, "DELETE FROM media_files WHERE id = ?", id)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete upload"})
+			return
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete upload"})
+			return
+		} else if n == 0 {
+			c.JSON(http.StatusNotFound, gin.H{"error": "upload not found"})
+			return
+		}
+	} else {
+		err := a.writeExecer().QueryRowContext(ctx,
+			a.rebind("DELETE FROM media_files WHERE id = ? RETURNING storage_path"), id).Scan(&storagePath)
+		if errors.Is(err, sql.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "upload not found"})
+			return
+		}
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete upload"})
+			return
+		}
 	}
 	if err := os.Remove(storagePath); err != nil && !os.IsNotExist(err) {
 		log.Printf("delete upload file %s: %v", storagePath, err)

@@ -23,13 +23,13 @@ public class OrderController {
 
     @PostMapping
     public ResponseEntity<OrderResponse> create(@Valid @RequestBody OrderCreateRequest request) {
-        Order order = service.create(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(OrderResponse.from(order));
+        OrderResponse order = service.create(request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(order);
     }
 
     @PostMapping("/with-io")
     public ResponseEntity<OrderResponse> createWithIo(@Valid @RequestBody OrderWithIoRequest request) {
-        Order order = service.createWithIo(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(OrderResponse.from(order));
+        OrderResponse order = service.createWithIo(request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(order);
     }
 }

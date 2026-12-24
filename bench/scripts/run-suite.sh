@@ -50,10 +50,24 @@ CGSNAP_BIN="${CGSNAP_BIN:-/tmp/manybench/cgsnap}"
 HOST_HEADER="${HOST_HEADER:-}"
 RESOLVE_ADDR="${RESOLVE_ADDR:-}"
 INSECURE_TLS="${INSECURE_TLS:-false}"
+DURATION_EXPLICIT="${DURATION:+true}"
 DURATION="${DURATION:-12s}"
 MIXED_DURATION="${MIXED_DURATION:-30s}"
 WARMUP="${WARMUP:-3s}"
 MIXED_WARMUP="${MIXED_WARMUP:-5s}"
+
+LOCAL_TMP_FILES=()
+ACTIVE_REMOTE_PREFIX=""
+
+cleanup_tmp() {
+  if [ "${#LOCAL_TMP_FILES[@]}" -gt 0 ]; then
+    rm -f "${LOCAL_TMP_FILES[@]}" 2>/dev/null || true
+  fi
+  if [ -n "${ACTIVE_REMOTE_PREFIX:-}" ] && [ "$ORACLE_SSH" != "local" ]; then
+    ssh "$ORACLE_SSH" "rm -f $(printf '%q ' "${ACTIVE_REMOTE_PREFIX}_load.json" "${ACTIVE_REMOTE_PREFIX}_b.json" "${ACTIVE_REMOTE_PREFIX}_a.json" "${ACTIVE_REMOTE_PREFIX}_dbb.json" "${ACTIVE_REMOTE_PREFIX}_dba.json")" 2>/dev/null || true
+  fi
+}
+trap cleanup_tmp EXIT
 
 # Clean-DB read-only scenarios FIRST, then mixed_workload on the exact clean 65,050-row DB,
 # then pure write scenarios, uploads last.
@@ -99,7 +113,13 @@ concurrency_for() {
 
 duration_for() {
   case "$1" in
-    csv_export)     echo 20s ;;
+    csv_export)
+      if [ "${DURATION_EXPLICIT:-}" = "true" ]; then
+        echo "$DURATION"
+      else
+        echo 20s
+      fi
+      ;;
     mixed_workload) echo "$MIXED_DURATION" ;;
     *)              echo "$DURATION" ;;
   esac
@@ -112,6 +132,16 @@ warmup_for() {
   esac
 }
 
+run_cgsnap() {
+  if [ "$ORACLE_SSH" = "local" ]; then
+    "$CGSNAP_BIN" "$@"
+  else
+    local cmd
+    printf -v cmd '%q ' "$CGSNAP_BIN" "$@"
+    ssh "$ORACLE_SSH" "$cmd"
+  fi
+}
+
 echo "=== Running suite: ${LABEL} (target=${TARGET_URL}, topology=${TOPOLOGY}, shared_pod=${SHARED_POD}, db_mode=${DB_MODE}) ==="
 
 for sc in $SCENARIOS; do
@@ -119,87 +149,102 @@ for sc in $SCENARIOS; do
   DUR="$(duration_for "$sc")"
   WRM="$(warmup_for "$sc")"
 
-  EXTRA_ARGS=""
-  [ -n "$HOST_HEADER" ] && EXTRA_ARGS+=" -host '$HOST_HEADER'"
-  [ -n "$RESOLVE_ADDR" ] && EXTRA_ARGS+=" -resolve '$RESOLVE_ADDR'"
-  [ "$INSECURE_TLS" = "true" ] && EXTRA_ARGS+=" -insecure"
+  EXTRA_ARR=()
+  [ -n "$HOST_HEADER" ] && EXTRA_ARR+=(-host "$HOST_HEADER")
+  [ -n "$RESOLVE_ADDR" ] && EXTRA_ARR+=(-resolve "$RESOLVE_ADDR")
+  [ "$INSECURE_TLS" = "true" ] && EXTRA_ARR+=(-insecure)
 
   TMP_LOAD="$(mktemp)"
   TMP_SNAP_B="$(mktemp)"
   TMP_SNAP_A="$(mktemp)"
   TMP_DB_B="$(mktemp)"
   TMP_DB_A="$(mktemp)"
+  LOCAL_TMP_FILES=("$TMP_LOAD" "$TMP_SNAP_B" "$TMP_SNAP_A" "$TMP_DB_B" "$TMP_DB_A")
 
   if [ "$LOADGEN_SSH" = "$ORACLE_SSH" ] && [ "$ORACLE_SSH" != "local" ]; then
     REMOTE_PREFIX="/tmp/manybench/run_${sc}_$$"
+    ACTIVE_REMOTE_PREFIX="$REMOTE_PREFIX"
     if [ "$SHARED_POD" = "true" ]; then
-      ssh "$ORACLE_SSH" "set -euo pipefail
-        ${LOADGEN_BIN} -url '${TARGET_URL}' -scenario '${sc}' -concurrency ${CONC} -warmup 0s -duration '${WRM}' ${EXTRA_ARGS} >/dev/null
-        ${CGSNAP_BIN} -ns manybench -selector app=manybench-api -all > '${REMOTE_PREFIX}_b.json'
-        ${LOADGEN_BIN} -url '${TARGET_URL}' -scenario '${sc}' -concurrency ${CONC} -warmup 0s -duration '${DUR}' ${EXTRA_ARGS} > '${REMOTE_PREFIX}_load.json'
-        ${CGSNAP_BIN} -ns manybench -selector app=manybench-api -all > '${REMOTE_PREFIX}_a.json'
-      "
-      scp -q "${ORACLE_SSH}:${REMOTE_PREFIX}_load.json" "$TMP_LOAD"
-      scp -q "${ORACLE_SSH}:${REMOTE_PREFIX}_b.json" "$TMP_SNAP_B"
-      scp -q "${ORACLE_SSH}:${REMOTE_PREFIX}_a.json" "$TMP_SNAP_A"
-      ssh "$ORACLE_SSH" "rm -f '${REMOTE_PREFIX}_load.json' '${REMOTE_PREFIX}_b.json' '${REMOTE_PREFIX}_a.json'"
+      BEFORE_CMD="$(printf '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-api -all)> $(printf '%q' "${REMOTE_PREFIX}_b.json")"
+      AFTER_CMD="$(printf '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-api -all)> $(printf '%q' "${REMOTE_PREFIX}_a.json")"
       DB_B_ARG="shared"
       DB_A_ARG="shared"
     else
-      ssh "$ORACLE_SSH" "set -euo pipefail
-        ${LOADGEN_BIN} -url '${TARGET_URL}' -scenario '${sc}' -concurrency ${CONC} -warmup 0s -duration '${WRM}' ${EXTRA_ARGS} >/dev/null
-        ${CGSNAP_BIN} -ns manybench -selector app=manybench-api -container api > '${REMOTE_PREFIX}_b.json'
-        ${CGSNAP_BIN} -ns manybench -selector app=manybench-db -container db > '${REMOTE_PREFIX}_dbb.json'
-        ${LOADGEN_BIN} -url '${TARGET_URL}' -scenario '${sc}' -concurrency ${CONC} -warmup 0s -duration '${DUR}' ${EXTRA_ARGS} > '${REMOTE_PREFIX}_load.json'
-        ${CGSNAP_BIN} -ns manybench -selector app=manybench-api -container api > '${REMOTE_PREFIX}_a.json'
-        ${CGSNAP_BIN} -ns manybench -selector app=manybench-db -container db > '${REMOTE_PREFIX}_dba.json'
-      "
-      scp -q "${ORACLE_SSH}:${REMOTE_PREFIX}_load.json" "$TMP_LOAD"
-      scp -q "${ORACLE_SSH}:${REMOTE_PREFIX}_b.json" "$TMP_SNAP_B"
-      scp -q "${ORACLE_SSH}:${REMOTE_PREFIX}_a.json" "$TMP_SNAP_A"
+      BEFORE_CMD="$(printf '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-api -container api)> $(printf '%q' "${REMOTE_PREFIX}_b.json") && $(printf '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-db -container db)> $(printf '%q' "${REMOTE_PREFIX}_dbb.json")"
+      AFTER_CMD="$(printf '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-api -container api)> $(printf '%q' "${REMOTE_PREFIX}_a.json") && $(printf '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-db -container db)> $(printf '%q' "${REMOTE_PREFIX}_dba.json")"
+      DB_B_ARG="$TMP_DB_B"
+      DB_A_ARG="$TMP_DB_A"
+    fi
+    LOAD_ARGS=("$LOADGEN_BIN" -url "$TARGET_URL" -scenario "$sc" -concurrency "$CONC" -warmup "$WRM" -duration "$DUR" -before-cmd "$BEFORE_CMD" -after-cmd "$AFTER_CMD" ${EXTRA_ARR[@]+"${EXTRA_ARR[@]}"})
+    printf -v REMOTE_CMD '%q ' "${LOAD_ARGS[@]}"
+    ssh "$ORACLE_SSH" "set -euo pipefail; ${REMOTE_CMD}> $(printf '%q' "${REMOTE_PREFIX}_load.json")"
+    scp -q "${ORACLE_SSH}:${REMOTE_PREFIX}_load.json" "$TMP_LOAD"
+    scp -q "${ORACLE_SSH}:${REMOTE_PREFIX}_b.json" "$TMP_SNAP_B"
+    scp -q "${ORACLE_SSH}:${REMOTE_PREFIX}_a.json" "$TMP_SNAP_A"
+    if [ "$SHARED_POD" != "true" ]; then
       scp -q "${ORACLE_SSH}:${REMOTE_PREFIX}_dbb.json" "$TMP_DB_B"
       scp -q "${ORACLE_SSH}:${REMOTE_PREFIX}_dba.json" "$TMP_DB_A"
-      ssh "$ORACLE_SSH" "rm -f '${REMOTE_PREFIX}_load.json' '${REMOTE_PREFIX}_b.json' '${REMOTE_PREFIX}_a.json' '${REMOTE_PREFIX}_dbb.json' '${REMOTE_PREFIX}_dba.json'"
-      DB_B_ARG="$TMP_DB_B"
-      DB_A_ARG="$TMP_DB_A"
     fi
-  else
-    if [ -n "$LOADGEN_SSH" ]; then
-      ssh "$LOADGEN_SSH" "${LOADGEN_BIN} -url '${TARGET_URL}' -scenario '${sc}' -concurrency ${CONC} -warmup 0s -duration '${WRM}' ${EXTRA_ARGS}" >/dev/null
-    else
-      eval "${LOADGEN_BIN} -url '${TARGET_URL}' -scenario '${sc}' -concurrency ${CONC} -warmup 0s -duration '${WRM}' ${EXTRA_ARGS}" >/dev/null
-    fi
-
-    run_cgsnap() {
-      if [ "$ORACLE_SSH" = "local" ]; then
-        eval "${CGSNAP_BIN} $1"
-      else
-        ssh "$ORACLE_SSH" "${CGSNAP_BIN} $1"
-      fi
-    }
-
+    ssh "$ORACLE_SSH" "rm -f $(printf '%q ' "${REMOTE_PREFIX}_load.json" "${REMOTE_PREFIX}_b.json" "${REMOTE_PREFIX}_a.json" "${REMOTE_PREFIX}_dbb.json" "${REMOTE_PREFIX}_dba.json")"
+    ACTIVE_REMOTE_PREFIX=""
+  elif [ "$ORACLE_SSH" = "local" ] && [ -z "$LOADGEN_SSH" ]; then
     if [ "$SHARED_POD" = "true" ]; then
-      run_cgsnap "-ns manybench -selector app=manybench-api -all" > "$TMP_SNAP_B"
+      BEFORE_CMD="$(printf '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-api -all)> $(printf '%q' "$TMP_SNAP_B")"
+      AFTER_CMD="$(printf '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-api -all)> $(printf '%q' "$TMP_SNAP_A")"
       DB_B_ARG="shared"
       DB_A_ARG="shared"
     else
-      run_cgsnap "-ns manybench -selector app=manybench-api -container api" > "$TMP_SNAP_B"
-      run_cgsnap "-ns manybench -selector app=manybench-db -container db" > "$TMP_DB_B"
+      BEFORE_CMD="$(printf '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-api -container api)> $(printf '%q' "$TMP_SNAP_B") && $(printf '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-db -container db)> $(printf '%q' "$TMP_DB_B")"
+      AFTER_CMD="$(printf '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-api -container api)> $(printf '%q' "$TMP_SNAP_A") && $(printf '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-db -container db)> $(printf '%q' "$TMP_DB_A")"
+      DB_B_ARG="$TMP_DB_B"
+      DB_A_ARG="$TMP_DB_A"
+    fi
+    "$LOADGEN_BIN" -url "$TARGET_URL" -scenario "$sc" -concurrency "$CONC" -warmup "$WRM" -duration "$DUR" \
+      -before-cmd "$BEFORE_CMD" -after-cmd "$AFTER_CMD" ${EXTRA_ARR[@]+"${EXTRA_ARR[@]}"} > "$TMP_LOAD"
+  elif [ -z "$LOADGEN_SSH" ]; then
+    # Local loadgen targeting remote K3s node: still single-process loadgen with SSH cgsnap hooks.
+    if [ "$SHARED_POD" = "true" ]; then
+      printf -v SNAP_API_CMD '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-api -all
+      BEFORE_CMD="$(printf '%q ' ssh "$ORACLE_SSH" "$SNAP_API_CMD")> $(printf '%q' "$TMP_SNAP_B")"
+      AFTER_CMD="$(printf '%q ' ssh "$ORACLE_SSH" "$SNAP_API_CMD")> $(printf '%q' "$TMP_SNAP_A")"
+      DB_B_ARG="shared"
+      DB_A_ARG="shared"
+    else
+      printf -v SNAP_API_CMD '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-api -container api
+      printf -v SNAP_DB_CMD '%q ' "$CGSNAP_BIN" -ns manybench -selector app=manybench-db -container db
+      BEFORE_CMD="$(printf '%q ' ssh "$ORACLE_SSH" "$SNAP_API_CMD")> $(printf '%q' "$TMP_SNAP_B") && $(printf '%q ' ssh "$ORACLE_SSH" "$SNAP_DB_CMD")> $(printf '%q' "$TMP_DB_B")"
+      AFTER_CMD="$(printf '%q ' ssh "$ORACLE_SSH" "$SNAP_API_CMD")> $(printf '%q' "$TMP_SNAP_A") && $(printf '%q ' ssh "$ORACLE_SSH" "$SNAP_DB_CMD")> $(printf '%q' "$TMP_DB_A")"
+      DB_B_ARG="$TMP_DB_B"
+      DB_A_ARG="$TMP_DB_A"
+    fi
+    "$LOADGEN_BIN" -url "$TARGET_URL" -scenario "$sc" -concurrency "$CONC" -warmup "$WRM" -duration "$DUR" \
+      -before-cmd "$BEFORE_CMD" -after-cmd "$AFTER_CMD" ${EXTRA_ARR[@]+"${EXTRA_ARR[@]}"} > "$TMP_LOAD"
+  else
+    # Fallback when LOADGEN_SSH != ORACLE_SSH (two distinct hosts)
+    WARM_ARGS=("$LOADGEN_BIN" -url "$TARGET_URL" -scenario "$sc" -concurrency "$CONC" -warmup 0s -duration "$WRM" ${EXTRA_ARR[@]+"${EXTRA_ARR[@]}"})
+    printf -v WARM_CMD '%q ' "${WARM_ARGS[@]}"
+    ssh "$LOADGEN_SSH" "$WARM_CMD" >/dev/null
+
+    if [ "$SHARED_POD" = "true" ]; then
+      run_cgsnap -ns manybench -selector app=manybench-api -all > "$TMP_SNAP_B"
+      DB_B_ARG="shared"
+      DB_A_ARG="shared"
+    else
+      run_cgsnap -ns manybench -selector app=manybench-api -container api > "$TMP_SNAP_B"
+      run_cgsnap -ns manybench -selector app=manybench-db -container db > "$TMP_DB_B"
       DB_B_ARG="$TMP_DB_B"
       DB_A_ARG="$TMP_DB_A"
     fi
 
-    if [ -n "$LOADGEN_SSH" ]; then
-      ssh "$LOADGEN_SSH" "${LOADGEN_BIN} -url '${TARGET_URL}' -scenario '${sc}' -concurrency ${CONC} -warmup 0s -duration '${DUR}' ${EXTRA_ARGS}" > "$TMP_LOAD"
-    else
-      eval "${LOADGEN_BIN} -url '${TARGET_URL}' -scenario '${sc}' -concurrency ${CONC} -warmup 0s -duration '${DUR}' ${EXTRA_ARGS}" > "$TMP_LOAD"
-    fi
+    MEAS_ARGS=("$LOADGEN_BIN" -url "$TARGET_URL" -scenario "$sc" -concurrency "$CONC" -warmup 0s -duration "$DUR" ${EXTRA_ARR[@]+"${EXTRA_ARR[@]}"})
+    printf -v MEAS_CMD '%q ' "${MEAS_ARGS[@]}"
+    ssh "$LOADGEN_SSH" "$MEAS_CMD" > "$TMP_LOAD"
 
     if [ "$SHARED_POD" = "true" ]; then
-      run_cgsnap "-ns manybench -selector app=manybench-api -all" > "$TMP_SNAP_A"
+      run_cgsnap -ns manybench -selector app=manybench-api -all > "$TMP_SNAP_A"
     else
-      run_cgsnap "-ns manybench -selector app=manybench-api -container api" > "$TMP_SNAP_A"
-      run_cgsnap "-ns manybench -selector app=manybench-db -container db" > "$TMP_DB_A"
+      run_cgsnap -ns manybench -selector app=manybench-api -container api > "$TMP_SNAP_A"
+      run_cgsnap -ns manybench -selector app=manybench-db -container db > "$TMP_DB_A"
     fi
   fi
 
@@ -209,6 +254,7 @@ for sc in $SCENARIOS; do
   python3 "${SCRIPT_DIR}/combine-metrics.py" "$TMP_LOAD" "$TMP_SNAP_B" "$TMP_SNAP_A" "$DB_B_ARG" "$DB_A_ARG" "${OUT_DIR}/${sc}.json" "$META_JSON"
 
   rm -f "$TMP_LOAD" "$TMP_SNAP_B" "$TMP_SNAP_A" "$TMP_DB_B" "$TMP_DB_A"
+  LOCAL_TMP_FILES=()
 
   if [ "$sc" = "image_upload" ]; then
     cleanup_uploads

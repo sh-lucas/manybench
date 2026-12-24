@@ -100,7 +100,13 @@ export function productsRouter(db: MongoDb): Router {
     const status = typeof b.status === 'string' && b.status !== '' ? b.status : 'active';
 
     if (!sku || !name) throw httpError(400, 'sku and name are required');
-    if (categoryId === null || priceCents === null || stock === null || stock < 0) {
+    if (
+      categoryId === null ||
+      priceCents === null ||
+      priceCents < 0 ||
+      stock === null ||
+      stock < 0
+    ) {
       throw httpError(400, 'Invalid category_id, price_cents or stock');
     }
 
@@ -162,7 +168,7 @@ export function productsRouter(db: MongoDb): Router {
       status = typeof b.status === 'string' ? b.status : existing.status;
     }
 
-    if (priceCents === null || stock === null || stock < 0) {
+    if (priceCents === null || priceCents < 0 || stock === null || stock < 0) {
       throw httpError(400, 'Invalid price_cents or stock');
     }
 

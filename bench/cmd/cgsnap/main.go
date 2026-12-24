@@ -45,27 +45,62 @@ func main() {
 	kubectl := flag.String("kubectl", "k3s kubectl", "kubectl command")
 	flag.Parse()
 
+	parts := strings.Fields(*kubectl)
+	if len(parts) == 0 {
+		fmt.Fprintln(os.Stderr, "cgsnap: empty -kubectl command")
+		os.Exit(1)
+	}
+	args := append(parts[1:], "-n", *ns, "get", "pods", "-l", *selector, "--field-selector=status.phase=Running", "-o", "json")
+	out, err := exec.Command(parts[0], args...).Output()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cgsnap: kubectl get pods failed: %v\n", err)
+		os.Exit(1)
+	}
+
+	pod, err := selectActivePod(out)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cgsnap: %v\n", err)
+		os.Exit(1)
+	}
+
+	podUID := strings.ReplaceAll(pod.Metadata.UID, "-", "_")
+	var podCgDir string
+	var containerCgDirs map[string]string
+	var singleName, singleCgDir string
+
+	if *all {
+		podCgDir, containerCgDirs = resolvePodAndContainerDirs(pod, podUID)
+	} else {
+		singleName, singleCgDir = resolveContainerDir(pod, podUID, *container)
+		if singleCgDir == "" {
+			fmt.Fprintf(os.Stderr, "cgsnap: cgroup not found for pod=%s container=%q\n", pod.Metadata.Name, *container)
+			os.Exit(1)
+		}
+	}
+
+	// Capture timestamp, host /proc/stat, and cgroup counters together AFTER kubectl & glob resolution.
 	snap := Snapshot{
 		TimestampNs: time.Now().UnixNano(),
 		HostCPU:     readProcStat(),
 	}
-
-	parts := strings.Fields(*kubectl)
-	args := append(parts[1:], "-n", *ns, "get", "pods", "-l", *selector, "--field-selector=status.phase=Running", "-o", "json")
-	out, err := exec.Command(parts[0], args...).Output()
-	if err == nil {
-		if *all {
-			snap.Pod, snap.Containers = findPodAndContainers(out)
-			if c, ok := snap.Containers["api"]; ok {
-				snap.Container = c
-			}
-		} else {
-			snap.Container = findContainer(out, *container)
+	if *all {
+		snap.Pod = readCgroupSnap(pod.Metadata.Name, "pod", podCgDir)
+		snap.Containers = make(map[string]*ContainerSnap, len(containerCgDirs))
+		for name, dir := range containerCgDirs {
+			snap.Containers[name] = readCgroupSnap(pod.Metadata.Name, name, dir)
 		}
+		if c, ok := snap.Containers["api"]; ok {
+			snap.Container = c
+		}
+	} else {
+		snap.Container = readCgroupSnap(pod.Metadata.Name, singleName, singleCgDir)
 	}
 
 	enc := json.NewEncoder(os.Stdout)
-	_ = enc.Encode(snap)
+	if err := enc.Encode(snap); err != nil {
+		fmt.Fprintf(os.Stderr, "cgsnap: encode snapshot failed: %v\n", err)
+		os.Exit(1)
+	}
 }
 
 func readProcStat() HostCPU {
@@ -90,17 +125,21 @@ func readProcStat() HostCPU {
 	return HostCPU{}
 }
 
+type podItem struct {
+	Metadata struct {
+		Name              string  `json:"name"`
+		UID               string  `json:"uid"`
+		DeletionTimestamp *string `json:"deletionTimestamp,omitempty"`
+	} `json:"metadata"`
+	Status struct {
+		Phase                 string            `json:"phase"`
+		ContainerStatuses     []containerStatus `json:"containerStatuses"`
+		InitContainerStatuses []containerStatus `json:"initContainerStatuses"`
+	} `json:"status"`
+}
+
 type podList struct {
-	Items []struct {
-		Metadata struct {
-			Name string `json:"name"`
-			UID  string `json:"uid"`
-		} `json:"metadata"`
-		Status struct {
-			ContainerStatuses     []containerStatus `json:"containerStatuses"`
-			InitContainerStatuses []containerStatus `json:"initContainerStatuses"`
-		} `json:"status"`
-	} `json:"items"`
+	Items []podItem `json:"items"`
 }
 
 type containerStatus struct {
@@ -108,6 +147,40 @@ type containerStatus struct {
 	ContainerID string `json:"containerID"`
 	Started     *bool  `json:"started,omitempty"`
 	Ready       bool   `json:"ready"`
+}
+
+func selectActivePod(podJSON []byte) (*podItem, error) {
+	var list podList
+	if err := json.Unmarshal(podJSON, &list); err != nil {
+		return nil, fmt.Errorf("parse kubectl pod list: %w", err)
+	}
+	var fallback *podItem
+	for i := range list.Items {
+		p := &list.Items[i]
+		if p.Status.Phase != "Running" {
+			continue
+		}
+		if p.Metadata.DeletionTimestamp != nil && *p.Metadata.DeletionTimestamp != "" {
+			continue
+		}
+		allReady := len(p.Status.ContainerStatuses) > 0
+		for _, cs := range p.Status.ContainerStatuses {
+			if !cs.Ready {
+				allReady = false
+				break
+			}
+		}
+		if allReady {
+			return p, nil
+		}
+		if fallback == nil {
+			fallback = p
+		}
+	}
+	if fallback != nil {
+		return fallback, nil
+	}
+	return nil, fmt.Errorf("no active Running non-terminating pod found")
 }
 
 func findPodCgroupDir(podUID string) string {
@@ -161,16 +234,9 @@ func readCgroupSnap(podName, name, cgDir string) *ContainerSnap {
 	}
 }
 
-func findPodAndContainers(podJSON []byte) (*ContainerSnap, map[string]*ContainerSnap) {
-	var list podList
-	if err := json.Unmarshal(podJSON, &list); err != nil || len(list.Items) == 0 {
-		return nil, nil
-	}
-	pod := list.Items[0]
-	podUID := strings.ReplaceAll(pod.Metadata.UID, "-", "_")
-
-	podSnap := readCgroupSnap(pod.Metadata.Name, "pod", findPodCgroupDir(podUID))
-	containers := make(map[string]*ContainerSnap)
+func resolvePodAndContainerDirs(pod *podItem, podUID string) (string, map[string]string) {
+	podCgDir := findPodCgroupDir(podUID)
+	dirs := make(map[string]string)
 
 	allStatuses := make([]containerStatus, 0, len(pod.Status.ContainerStatuses)+len(pod.Status.InitContainerStatuses))
 	allStatuses = append(allStatuses, pod.Status.ContainerStatuses...)
@@ -188,19 +254,13 @@ func findPodAndContainers(podJSON []byte) (*ContainerSnap, map[string]*Container
 		}
 		cid := st.ContainerID[idx+3:]
 		if cgDir := findContainerCgroupDir(podUID, cid); cgDir != "" {
-			containers[st.Name] = readCgroupSnap(pod.Metadata.Name, st.Name, cgDir)
+			dirs[st.Name] = cgDir
 		}
 	}
-	return podSnap, containers
+	return podCgDir, dirs
 }
 
-func findContainer(podJSON []byte, wantName string) *ContainerSnap {
-	var list podList
-	if err := json.Unmarshal(podJSON, &list); err != nil || len(list.Items) == 0 {
-		return nil
-	}
-	pod := list.Items[0]
-	podUID := strings.ReplaceAll(pod.Metadata.UID, "-", "_")
+func resolveContainerDir(pod *podItem, podUID, wantName string) (string, string) {
 	allStatuses := append([]containerStatus{}, pod.Status.ContainerStatuses...)
 	allStatuses = append(allStatuses, pod.Status.InitContainerStatuses...)
 
@@ -211,11 +271,11 @@ func findContainer(podJSON []byte, wantName string) *ContainerSnap {
 		if idx := strings.Index(st.ContainerID, "://"); idx >= 0 {
 			cid := st.ContainerID[idx+3:]
 			if cgDir := findContainerCgroupDir(podUID, cid); cgDir != "" {
-				return readCgroupSnap(pod.Metadata.Name, st.Name, cgDir)
+				return st.Name, cgDir
 			}
 		}
 	}
-	return nil
+	return "", ""
 }
 
 func parseKV(path string) map[string]int64 {

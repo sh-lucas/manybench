@@ -125,29 +125,36 @@ pub async fn export_orders_csv(
                 while let Some(res) = rows.next().await {
                     match res {
                         Ok(row) => {
-                            let order_id: i64 = row.get(0);
-                            let user_email: &str = row.get(1);
-                            let user_region: &str = row.get(2);
-                            let category_slug: &str = row.get(3);
-                            let product_sku: &str = row.get(4);
-                            let product_name: &str = row.get(5);
-                            let quantity: i32 = row.get(6);
-                            let total_cents: i32 = row.get(7);
-                            let status: &str = row.get(8);
-                            let created_at: &str = row.get(9);
-                            write_csv_row(
-                                &mut buf,
-                                order_id,
-                                user_email,
-                                user_region,
-                                category_slug,
-                                product_sku,
-                                product_name,
-                                quantity,
-                                total_cents,
-                                status,
-                                created_at,
-                            );
+                            let parse_res: Result<(), sqlx::Error> = (|| {
+                                let order_id: i64 = row.try_get(0)?;
+                                let user_email: &str = row.try_get(1)?;
+                                let user_region: &str = row.try_get(2)?;
+                                let category_slug: &str = row.try_get(3)?;
+                                let product_sku: &str = row.try_get(4)?;
+                                let product_name: &str = row.try_get(5)?;
+                                let quantity: i32 = row.try_get(6)?;
+                                let total_cents: i32 = row.try_get(7)?;
+                                let status: &str = row.try_get(8)?;
+                                let created_at: &str = row.try_get(9)?;
+                                write_csv_row(
+                                    &mut buf,
+                                    order_id,
+                                    user_email,
+                                    user_region,
+                                    category_slug,
+                                    product_sku,
+                                    product_name,
+                                    quantity,
+                                    total_cents,
+                                    status,
+                                    created_at,
+                                );
+                                Ok(())
+                            })();
+                            if let Err(e) = parse_res {
+                                err = Some(e);
+                                break;
+                            }
                             if buf.len() >= FLUSH_THRESHOLD && !flush_chunk(&tx, &mut buf).await {
                                 return;
                             }
@@ -187,30 +194,37 @@ pub async fn export_orders_csv(
                 while let Some(res) = rows.next().await {
                     match res {
                         Ok(row) => {
-                            let order_id: i64 = row.get(0);
-                            let user_email: &str = row.get(1);
-                            let user_region: &str = row.get(2);
-                            let category_slug: &str = row.get(3);
-                            let product_sku: &str = row.get(4);
-                            let product_name: &str = row.get(5);
-                            let quantity: i32 = row.get(6);
-                            let total_cents: i32 = row.get(7);
-                            let status: &str = row.get(8);
-                            let created_at: DateTime<Utc> = row.get(9);
-                            let created_at_str = format_utc(created_at);
-                            write_csv_row(
-                                &mut buf,
-                                order_id,
-                                user_email,
-                                user_region,
-                                category_slug,
-                                product_sku,
-                                product_name,
-                                quantity,
-                                total_cents,
-                                status,
-                                &created_at_str,
-                            );
+                            let parse_res: Result<(), sqlx::Error> = (|| {
+                                let order_id: i64 = row.try_get(0)?;
+                                let user_email: &str = row.try_get(1)?;
+                                let user_region: &str = row.try_get(2)?;
+                                let category_slug: &str = row.try_get(3)?;
+                                let product_sku: &str = row.try_get(4)?;
+                                let product_name: &str = row.try_get(5)?;
+                                let quantity: i32 = row.try_get(6)?;
+                                let total_cents: i32 = row.try_get(7)?;
+                                let status: &str = row.try_get(8)?;
+                                let created_at: DateTime<Utc> = row.try_get(9)?;
+                                let created_at_str = format_utc(created_at);
+                                write_csv_row(
+                                    &mut buf,
+                                    order_id,
+                                    user_email,
+                                    user_region,
+                                    category_slug,
+                                    product_sku,
+                                    product_name,
+                                    quantity,
+                                    total_cents,
+                                    status,
+                                    &created_at_str,
+                                );
+                                Ok(())
+                            })();
+                            if let Err(e) = parse_res {
+                                err = Some(e);
+                                break;
+                            }
                             if buf.len() >= FLUSH_THRESHOLD && !flush_chunk(&tx, &mut buf).await {
                                 return;
                             }
@@ -250,30 +264,37 @@ pub async fn export_orders_csv(
                 while let Some(res) = rows.next().await {
                     match res {
                         Ok(row) => {
-                            let order_id: i64 = row.get(0);
-                            let user_email: &str = row.get(1);
-                            let user_region: &str = row.get(2);
-                            let category_slug: &str = row.get(3);
-                            let product_sku: &str = row.get(4);
-                            let product_name: &str = row.get(5);
-                            let quantity: i32 = row.get(6);
-                            let total_cents: i32 = row.get(7);
-                            let status: &str = row.get(8);
-                            let created_at: NaiveDateTime = row.get(9);
-                            let created_at_str = format_utc(created_at.and_utc());
-                            write_csv_row(
-                                &mut buf,
-                                order_id,
-                                user_email,
-                                user_region,
-                                category_slug,
-                                product_sku,
-                                product_name,
-                                quantity,
-                                total_cents,
-                                status,
-                                &created_at_str,
-                            );
+                            let parse_res: Result<(), sqlx::Error> = (|| {
+                                let order_id: i64 = row.try_get(0)?;
+                                let user_email: &str = row.try_get(1)?;
+                                let user_region: &str = row.try_get(2)?;
+                                let category_slug: &str = row.try_get(3)?;
+                                let product_sku: &str = row.try_get(4)?;
+                                let product_name: &str = row.try_get(5)?;
+                                let quantity: i32 = row.try_get(6)?;
+                                let total_cents: i32 = row.try_get(7)?;
+                                let status: &str = row.try_get(8)?;
+                                let created_at: NaiveDateTime = row.try_get(9)?;
+                                let created_at_str = format_utc(created_at.and_utc());
+                                write_csv_row(
+                                    &mut buf,
+                                    order_id,
+                                    user_email,
+                                    user_region,
+                                    category_slug,
+                                    product_sku,
+                                    product_name,
+                                    quantity,
+                                    total_cents,
+                                    status,
+                                    &created_at_str,
+                                );
+                                Ok(())
+                            })();
+                            if let Err(e) = parse_res {
+                                err = Some(e);
+                                break;
+                            }
                             if buf.len() >= FLUSH_THRESHOLD && !flush_chunk(&tx, &mut buf).await {
                                 return;
                             }

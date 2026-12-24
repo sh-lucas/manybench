@@ -68,10 +68,18 @@ func (a *App) queryRowRead(ctx context.Context, query string, args ...any) *sql.
 	return a.db.QueryRowContext(ctx, query, args...)
 }
 
-// cachedWriter is the SQLite writer with prepared single-row statements.
+// cachedWriter is the SQLite writer with prepared single-statement caching.
 type cachedWriter struct {
 	*sql.DB
 	stmts *stmtCache
+}
+
+func (w cachedWriter) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	st, err := w.stmts.get(ctx, w.DB, query)
+	if err != nil {
+		return nil, err
+	}
+	return st.ExecContext(ctx, args...)
 }
 
 func (w cachedWriter) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {

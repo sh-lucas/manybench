@@ -15,7 +15,7 @@ on:
       scenarios:
         description: "Space-separated scenarios"
         required: false
-        default: "crud_read fts_search join_report csv_export crud_write tx_orders io_in_tx image_upload"
+        default: "crud_read fts_search join_report analytics_report top_products csv_export mixed_workload crud_write tx_orders io_in_tx image_upload"
         type: string
       duration:
         description: "Measured duration per scenario"
@@ -54,19 +54,23 @@ jobs:
         run: |
           mkdir -p "wan-results/${LABEL}"
           for sc in $SCENARIOS; do
+            WRM="$WARMUP"
             case "$sc" in
-              crud_read)    CONC=32; DUR="$DURATION" ;;
-              crud_write)   CONC=16; DUR="$DURATION" ;;
-              fts_search)   CONC=24; DUR="$DURATION" ;;
-              tx_orders)    CONC=24; DUR="$DURATION" ;;
-              join_report)  CONC=16; DUR="$DURATION" ;;
-              csv_export)   CONC=4;  DUR="20s" ;;
-              image_upload) CONC=8;  DUR="$DURATION" ;;
-              io_in_tx)     CONC=24; DUR="$DURATION" ;;
-              *)            CONC=16; DUR="$DURATION" ;;
+              crud_read)        CONC=32; DUR="$DURATION" ;;
+              crud_write)       CONC=16; DUR="$DURATION" ;;
+              fts_search)       CONC=24; DUR="$DURATION" ;;
+              tx_orders)        CONC=24; DUR="$DURATION" ;;
+              join_report)      CONC=16; DUR="$DURATION" ;;
+              analytics_report) CONC=16; DUR="$DURATION" ;;
+              top_products)     CONC=16; DUR="$DURATION" ;;
+              csv_export)       CONC=4;  DUR="20s" ;;
+              image_upload)     CONC=8;  DUR="$DURATION" ;;
+              io_in_tx)         CONC=24; DUR="$DURATION" ;;
+              mixed_workload)   CONC=32; WRM="5s"; DUR="30s" ;;
+              *)                CONC=16; DUR="$DURATION" ;;
             esac
-            echo "=== [WAN-CI] ${LABEL} :: ${sc} (conc=${CONC}, warmup=${WARMUP}, dur=${DUR}) ==="
-            /tmp/loadgen -url "$TARGET_URL" -scenario "$sc" -concurrency "$CONC" -warmup "$WARMUP" -duration "$DUR" -out "wan-results/${LABEL}/${sc}.json"
+            echo "=== [WAN-CI] ${LABEL} :: ${sc} (conc=${CONC}, warmup=${WRM}, dur=${DUR}) ==="
+            /tmp/loadgen -url "$TARGET_URL" -scenario "$sc" -concurrency "$CONC" -warmup "$WRM" -duration "$DUR" -out "wan-results/${LABEL}/${sc}.json"
           done
 
       - name: Upload WAN results artifact

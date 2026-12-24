@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"time"
 )
@@ -120,9 +119,9 @@ func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request) {
 		err   error
 	)
 	if s.db.Batcher != nil {
-		err = s.db.Batcher.Do(r.Context(), func(tx *sql.Tx) error {
+		err = s.db.Batcher.Do(r.Context(), func(txCtx context.Context, tx *sql.Tx) error {
 			var opErr error
-			order, opErr = s.createOrderInTx(r.Context(), tx, in)
+			order, opErr = s.createOrderInTx(txCtx, tx, in)
 			return opErr
 		})
 	} else {
@@ -197,22 +196,18 @@ func (s *Server) handleCreateOrderWithIO(w http.ResponseWriter, r *http.Request)
 
 	priceCents, stock, err := s.lockProduct(r.Context(), tx, in.ProductID)
 	if errors.Is(err, sql.ErrNoRows) {
-		_ = tx.Rollback()
 		writeError(w, http.StatusNotFound, "product not found")
 		return
 	}
 	if err != nil {
-		_ = tx.Rollback()
 		writeError(w, http.StatusInternalServerError, "failed to lock product")
 		return
 	}
 	if stock < in.Quantity {
-		_ = tx.Rollback()
 		writeError(w, http.StatusConflict, "insufficient stock")
 		return
 	}
 	if err := s.decrementStock(r.Context(), tx, in.ProductID, in.Quantity); err != nil {
-		_ = tx.Rollback()
 		writeError(w, http.StatusInternalServerError, "failed to decrement stock")
 		return
 	}
@@ -220,7 +215,6 @@ func (s *Server) handleCreateOrderWithIO(w http.ResponseWriter, r *http.Request)
 	// Keep the transaction open across the external authorization call.
 	authCode, err := s.callMockIO(r, delayMs)
 	if err != nil {
-		_ = tx.Rollback()
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -234,7 +228,6 @@ func (s *Server) handleCreateOrderWithIO(w http.ResponseWriter, r *http.Request)
 		"confirmed", notes, now,
 	)
 	if err != nil {
-		_ = tx.Rollback()
 		writeError(w, http.StatusInternalServerError, "failed to insert order")
 		return
 	}
@@ -257,10 +250,10 @@ func (s *Server) handleCreateOrderWithIO(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) callMockIO(r *http.Request, delayMs int) (string, error) {
-	u, err := url.Parse(s.mockIOURL)
-	if err != nil {
+	if s.mockIOErr != nil || s.mockIOBaseURL == nil {
 		return "", fmt.Errorf("invalid mock IO URL")
 	}
+	u := *s.mockIOBaseURL
 	q := u.Query()
 	q.Set("delay_ms", strconv.Itoa(delayMs))
 	u.RawQuery = q.Encode()

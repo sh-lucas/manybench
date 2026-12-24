@@ -577,7 +577,7 @@ def main():
                 "severity": "alta",
                 "title": "MongoDB 8 teve erros em 3 cenários sob 1000m",
                 "affected": "node-express-mongo (top_products, csv_export, crud_write)",
-                "detail": "top_products (16 timeouts) e csv_export (358 resets) falharam sob $lookup em 50k pedidos; crud_write teve 387 erros em 1.520 reqs.",
+                "detail": "top_products (16 timeouts) e csv_export (358 erros de connection refused) falharam sob $lookup em 50k pedidos; crud_write teve 387 erros em 1.520 reqs.",
                 "fix": "Modelagem orientada a documentos exige desnormalização para evitar $lookup pesado.",
             },
             {

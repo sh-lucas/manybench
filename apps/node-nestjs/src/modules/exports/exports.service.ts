@@ -1,12 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { Response } from 'express';
+import type * as pg from 'pg';
+import QueryStream from 'pg-query-stream';
 import { DataSource } from 'typeorm';
 import { formatCsvRow } from '../../common/csv.util';
 import { clampInt } from '../../common/pagination.util';
 import type { AppConfig } from '../../config/app-config';
-import { APP_CONFIG } from '../../database/database.service';
-import { getSqliteNativeConnection } from '../../database/schema-loader';
+import { APP_CONFIG, DatabaseService } from '../../database/database.service';
 
 const CSV_HEADER =
   'order_id,user_email,user_region,category_slug,product_sku,product_name,quantity,total_cents,status,created_at\n';
@@ -31,14 +32,22 @@ const BASE_EXPORT_SELECT = `
 `;
 
 const FLUSH_BATCH_SIZE = 256;
-const SQLITE_PAGE_SIZE = 2000;
 
-interface SqliteStatement {
-  all: (...params: unknown[]) => Record<string, unknown>[];
+interface MysqlStreamConnection {
+  query: (
+    sql: string,
+    params: unknown[],
+  ) => {
+    stream: (opts?: Record<string, unknown>) => AsyncIterable<Record<string, unknown>> & {
+      destroy?: () => void;
+    };
+  };
+  release: () => void;
+  destroy: () => void;
 }
 
-interface SqlitePreparable {
-  prepare: (sql: string) => SqliteStatement;
+interface MysqlPoolLike {
+  getConnection: (cb: (err: Error | null, conn: MysqlStreamConnection) => void) => void;
 }
 
 function waitDrainOrClose(res: Response): Promise<boolean> {
@@ -85,6 +94,7 @@ export class ExportsService {
   constructor(
     @InjectDataSource()
     private readonly dataSource: DataSource,
+    private readonly databaseService: DatabaseService,
     @Inject(APP_CONFIG)
     private readonly config: AppConfig,
   ) {}
@@ -96,78 +106,80 @@ export class ExportsService {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="orders.csv"');
     res.setHeader('Cache-Control', 'private, no-store');
-    res.write(CSV_HEADER);
+    res.flushHeaders();
 
-    if (this.config.dbDriver === 'sqlite') {
-      await this.streamSqlite(res, limit);
-    } else {
-      await this.streamServerDb(res, limit);
+    if (!res.write(CSV_HEADER)) {
+      if (!(await waitDrainOrClose(res))) return;
     }
 
-    res.end();
+    try {
+      if (this.config.dbDriver === 'sqlite') {
+        await this.streamSqlite(res, limit);
+      } else if (this.config.dbDriver === 'postgres') {
+        await this.streamPostgres(res, limit);
+      } else {
+        await this.streamMysql(res, limit);
+      }
+
+      if (!res.destroyed && !res.writableEnded) {
+        res.end();
+      }
+    } catch (err) {
+      if (!res.destroyed && !res.writableEnded) {
+        res.destroy(err as Error);
+      }
+    }
   }
 
   private async streamSqlite(res: Response, limit: number): Promise<void> {
-    const db = getSqliteNativeConnection(this.dataSource) as unknown as SqlitePreparable;
-    const stmt = db.prepare(`
-      SELECT
-        o.id AS order_id,
-        u.email AS user_email,
-        u.region AS user_region,
-        c.slug AS category_slug,
-        p.sku AS product_sku,
-        p.name AS product_name,
-        o.quantity AS quantity,
-        o.total_cents AS total_cents,
-        o.status AS status,
-        o.created_at AS created_at
-      FROM orders o
-      INNER JOIN users u ON o.user_id = u.id
-      INNER JOIN products p ON o.product_id = p.id
-      INNER JOIN categories c ON p.category_id = c.id
-      WHERE o.id > ?
-      ORDER BY o.id ASC
-      LIMIT ?
-    `);
+    // Prepare a fresh Statement on the dedicated read-only connection so each export
+    // runs on a single consistent snapshot cursor and concurrent exports never collide.
+    const stmt = this.databaseService.sqlitePrepareFreshReader(
+      `${BASE_EXPORT_SELECT} LIMIT ?`,
+    );
 
-    let lastId = 0;
-    let remaining = limit;
-    while (remaining > 0 && !res.destroyed && !res.writableEnded) {
-      const pageLimit = Math.min(SQLITE_PAGE_SIZE, remaining);
-      const rows = stmt.all(lastId, pageLimit);
-      if (rows.length === 0) break;
-
-      let chunk = '';
-      for (const row of rows) {
-        chunk += rowToCsvLine(row);
-        lastId = Number(row.order_id);
+    let chunk = '';
+    let count = 0;
+    for (const rawRow of stmt.iterate(limit)) {
+      if (res.destroyed || res.writableEnded) {
+        return;
       }
-      remaining -= rows.length;
-
+      chunk += rowToCsvLine(rawRow as Record<string, unknown>);
+      count += 1;
+      if (count >= FLUSH_BATCH_SIZE) {
+        if (!res.write(chunk)) {
+          const ok = await waitDrainOrClose(res);
+          if (!ok) return;
+        }
+        chunk = '';
+        count = 0;
+      }
+    }
+    if (chunk.length > 0 && !res.destroyed && !res.writableEnded) {
       if (!res.write(chunk)) {
-        const ok = await waitDrainOrClose(res);
-        if (!ok) return;
+        await waitDrainOrClose(res);
       }
-      if (rows.length < pageLimit) break;
     }
   }
 
-  private async streamServerDb(res: Response, limit: number): Promise<void> {
-    const sql =
-      this.config.dbDriver === 'postgres'
-        ? `${BASE_EXPORT_SELECT} LIMIT $1`
-        : `${BASE_EXPORT_SELECT} LIMIT ?`;
-
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
+  private async streamPostgres(res: Response, limit: number): Promise<void> {
+    const pool = (this.dataSource.driver as unknown as { master?: pg.Pool }).master;
+    if (!pool) {
+      throw new Error('Postgres pool is not initialized');
+    }
+    const client = await pool.connect();
+    const qs = new QueryStream(`${BASE_EXPORT_SELECT} LIMIT $1`, [limit], {
+      batchSize: 2000,
+    });
+    const stream = client.query(qs);
+    let completed = false;
+    let destroyErr: Error | undefined;
     try {
-      const stream = await queryRunner.stream(sql, [limit]);
       let chunk = '';
       let count = 0;
 
       for await (const rawRow of stream) {
         if (res.destroyed || res.writableEnded) {
-          stream.destroy();
           return;
         }
         chunk += rowToCsvLine(rawRow as Record<string, unknown>);
@@ -175,10 +187,7 @@ export class ExportsService {
         if (count >= FLUSH_BATCH_SIZE) {
           if (!res.write(chunk)) {
             const ok = await waitDrainOrClose(res);
-            if (!ok) {
-              stream.destroy();
-              return;
-            }
+            if (!ok) return;
           }
           chunk = '';
           count = 0;
@@ -189,8 +198,70 @@ export class ExportsService {
           await waitDrainOrClose(res);
         }
       }
+      completed = true;
+    } catch (err) {
+      destroyErr = err instanceof Error ? err : new Error(String(err));
+      throw err;
     } finally {
-      await queryRunner.release();
+      if (completed) {
+        client.release();
+      } else {
+        stream.destroy();
+        client.release(
+          destroyErr ?? new Error('Postgres CSV stream aborted before completion'),
+        );
+      }
+    }
+  }
+
+  private async streamMysql(res: Response, limit: number): Promise<void> {
+    const pool = (this.dataSource.driver as unknown as { pool?: MysqlPoolLike }).pool;
+    if (!pool) {
+      throw new Error('MySQL pool is not initialized');
+    }
+    const conn = await new Promise<MysqlStreamConnection>((resolve, reject) => {
+      pool.getConnection((err, connection) => {
+        if (err) reject(err);
+        else resolve(connection);
+      });
+    });
+
+    const stream = conn
+      .query(`${BASE_EXPORT_SELECT} LIMIT ?`, [limit])
+      .stream({ highWaterMark: 1000 });
+    let completed = false;
+    try {
+      let chunk = '';
+      let count = 0;
+
+      for await (const rawRow of stream) {
+        if (res.destroyed || res.writableEnded) {
+          return;
+        }
+        chunk += rowToCsvLine(rawRow);
+        count += 1;
+        if (count >= FLUSH_BATCH_SIZE) {
+          if (!res.write(chunk)) {
+            const ok = await waitDrainOrClose(res);
+            if (!ok) return;
+          }
+          chunk = '';
+          count = 0;
+        }
+      }
+      if (chunk.length > 0 && !res.destroyed && !res.writableEnded) {
+        if (!res.write(chunk)) {
+          await waitDrainOrClose(res);
+        }
+      }
+      completed = true;
+    } finally {
+      if (completed) {
+        conn.release();
+      } else {
+        stream.destroy?.();
+        conn.destroy();
+      }
     }
   }
 }

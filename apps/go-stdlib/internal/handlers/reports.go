@@ -319,6 +319,7 @@ func (s *Server) handleExportOrdersCSV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rec := make([]string, 10)
 	for rows.Next() {
 		var (
 			orderID, quantity, totalCents int64
@@ -341,18 +342,17 @@ func (s *Server) handleExportOrdersCSV(w http.ResponseWriter, r *http.Request) {
 			log.Printf("csv export scan error: %v", err)
 			break
 		}
-		if err := cw.Write([]string{
-			strconv.FormatInt(orderID, 10),
-			email,
-			region,
-			slug,
-			sku,
-			productName,
-			strconv.FormatInt(quantity, 10),
-			strconv.FormatInt(totalCents, 10),
-			status,
-			formatTimestamp(createdAt),
-		}); err != nil {
+		rec[0] = strconv.FormatInt(orderID, 10)
+		rec[1] = email
+		rec[2] = region
+		rec[3] = slug
+		rec[4] = sku
+		rec[5] = productName
+		rec[6] = strconv.FormatInt(quantity, 10)
+		rec[7] = strconv.FormatInt(totalCents, 10)
+		rec[8] = status
+		rec[9] = formatTimestamp(createdAt)
+		if err := cw.Write(rec); err != nil {
 			break
 		}
 	}

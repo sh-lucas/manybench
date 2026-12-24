@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -65,6 +66,13 @@ func main() {
 	batchTx := envOr("SQLITE_BATCH_TX", "false") == "true"
 	batchMaxSize := parsePositiveIntEnv("SQLITE_BATCH_MAX_SIZE", 32)
 	batchMaxWaitUs := parsePositiveIntEnv("SQLITE_BATCH_MAX_WAIT_US", 1000)
+
+	if u, err := url.Parse(mockIOURL); err != nil || u.Scheme == "" || u.Host == "" {
+		log.Fatalf("invalid MOCK_IO_URL %q", mockIOURL)
+	}
+	if err := os.MkdirAll(uploadDir, 0o755); err != nil {
+		log.Fatalf("create upload dir: %v", err)
+	}
 
 	startupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	database, err := db.Open(startupCtx, db.Options{

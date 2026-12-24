@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
 use poem::{
-    Body, Response, handler,
+    Body, Response,
+    error::ReadBodyError,
+    handler,
     http::{HeaderMap, StatusCode, header},
     web::{Data, Json, Path},
 };
@@ -38,30 +40,33 @@ pub async fn upload_file(
     let bytes = body
         .into_bytes_limit(MAX_UPLOAD_BYTES)
         .await
-        .map_err(|e| {
-            let msg = e.to_string();
-            if msg.to_ascii_lowercase().contains("limit") {
+        .map_err(|e| match e {
+            ReadBodyError::PayloadTooLarge => {
                 AppError::PayloadTooLarge("upload exceeds 10 MB limit".to_string())
-            } else {
-                AppError::BadRequest(format!("failed to read upload body: {msg}"))
             }
+            other => AppError::BadRequest(format!("failed to read upload body: {other}")),
         })?;
 
     let size_bytes = bytes.len() as i64;
     let sha256 = hex::encode(Sha256::digest(&bytes));
 
     let upload_dir = PathBuf::from(&state.config.upload_dir);
-    tokio::fs::create_dir_all(&upload_dir)
-        .await
-        .map_err(|e| AppError::Internal(format!("failed to create upload dir: {e}")))?;
-
     let storage_name = format!("{}.bin", Uuid::new_v4());
     let storage_path = upload_dir.join(&storage_name);
     let storage_path_str = storage_path.to_string_lossy().to_string();
 
-    tokio::fs::write(&storage_path, &bytes)
-        .await
-        .map_err(|e| AppError::Internal(format!("failed to write upload file: {e}")))?;
+    if let Err(e) = tokio::fs::write(&storage_path, &bytes).await {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            tokio::fs::create_dir_all(&upload_dir)
+                .await
+                .map_err(|err| AppError::Internal(format!("failed to create upload dir: {err}")))?;
+            tokio::fs::write(&storage_path, &bytes)
+                .await
+                .map_err(|err| AppError::Internal(format!("failed to write upload file: {err}")))?;
+        } else {
+            return Err(AppError::Internal(format!("failed to write upload file: {e}")));
+        }
+    }
 
     let fn_db = filename.clone();
     let ct_db = content_type.clone();
@@ -107,21 +112,16 @@ pub async fn delete_upload(
     Data(state): Data<&AppState>,
     Path(id): Path<i64>,
 ) -> Result<Response, AppError> {
-    let storage_path = state
+    let storage_path: String = state
         .db
         .write
         .with_conn(move |conn| {
-            let path: Option<String> = {
-                let mut stmt =
-                    conn.prepare_cached("SELECT storage_path FROM media_files WHERE id = ?1")?;
-                stmt.query_row(params![id], |row| row.get(0)).optional()?
-            };
-            let Some(path) = path else {
-                return Err(AppError::NotFound("upload not found".to_string()));
-            };
-            let mut del = conn.prepare_cached("DELETE FROM media_files WHERE id = ?1")?;
-            del.execute(params![id])?;
-            Ok(path)
+            let mut stmt = conn.prepare_cached(
+                "DELETE FROM media_files WHERE id = ?1 RETURNING storage_path",
+            )?;
+            stmt.query_row(params![id], |row| row.get(0))
+                .optional()?
+                .ok_or_else(|| AppError::NotFound("upload not found".to_string()))
         })
         .await?;
 

@@ -1,3 +1,4 @@
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -169,12 +170,33 @@ async fn worker_loop(
         }
 
         let ops = std::mem::replace(&mut batch, Vec::with_capacity(max_size));
-        let _ = write
+        let pending = Arc::new(StdMutex::new(Some(ops)));
+        let pending_for_task = pending.clone();
+        if let Err(e) = write
             .with_conn(move |conn| {
-                execute_batch_sync(conn, ops);
+                if let Some(ops) = pending_for_task
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .take()
+                {
+                    execute_batch_sync(conn, ops);
+                }
                 Ok(())
             })
-            .await;
+            .await
+        {
+            let msg = format!("sqlite write batcher error: {e}");
+            eprintln!("{msg}");
+            if let Some(remaining) = pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take()
+            {
+                for op in remaining {
+                    fail_op(op, &msg);
+                }
+            }
+        }
     }
 }
 
@@ -189,25 +211,58 @@ fn execute_batch_sync(conn: &mut Connection, batch: Vec<BatchOp>) {
 
     let mut outcomes = Vec::with_capacity(batch.len());
     let mut any_ok = false;
+    let mut aborted_err: Option<String> = None;
 
-    for op in batch {
+    let mut iter = batch.into_iter();
+    while let Some(op) = iter.next() {
         if let Err(e) = conn.execute_batch("SAVEPOINT mb_sp") {
-            fail_op(op, &format!("savepoint: {e}"));
-            continue;
+            let msg = format!("savepoint failed: {e}");
+            fail_op(op, &msg);
+            for rest in iter.by_ref() {
+                fail_op(rest, &msg);
+            }
+            aborted_err = Some(msg);
+            break;
         }
 
         let outcome = run_op(conn, op);
         if outcome.is_ok() {
             if let Err(e) = conn.execute_batch("RELEASE SAVEPOINT mb_sp") {
-                let _ = conn.execute_batch("ROLLBACK TO SAVEPOINT mb_sp; RELEASE SAVEPOINT mb_sp");
+                let rb_res =
+                    conn.execute_batch("ROLLBACK TO SAVEPOINT mb_sp; RELEASE SAVEPOINT mb_sp");
                 outcome.deliver_commit_err(&format!("release savepoint: {e}"));
+                if let Err(rb_err) = rb_res {
+                    let msg = format!("savepoint rollback failed after release error: {rb_err}");
+                    for rest in iter.by_ref() {
+                        fail_op(rest, &msg);
+                    }
+                    aborted_err = Some(msg);
+                    break;
+                }
                 continue;
             }
             any_ok = true;
+            outcomes.push(outcome);
         } else {
-            let _ = conn.execute_batch("ROLLBACK TO SAVEPOINT mb_sp; RELEASE SAVEPOINT mb_sp");
+            let rb_res = conn.execute_batch("ROLLBACK TO SAVEPOINT mb_sp; RELEASE SAVEPOINT mb_sp");
+            outcomes.push(outcome);
+            if let Err(rb_err) = rb_res {
+                let msg = format!("savepoint rollback failed: {rb_err}");
+                for rest in iter.by_ref() {
+                    fail_op(rest, &msg);
+                }
+                aborted_err = Some(msg);
+                break;
+            }
         }
-        outcomes.push(outcome);
+    }
+
+    if let Some(msg) = aborted_err {
+        let _ = conn.execute_batch("ROLLBACK");
+        for o in outcomes {
+            o.deliver_commit_err(&msg);
+        }
+        return;
     }
 
     if !any_ok {

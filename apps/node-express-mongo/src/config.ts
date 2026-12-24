@@ -4,6 +4,7 @@ export interface Config {
   uploadDir: string;
   mockIoUrl: string;
   dbMaxConns: number;
+  dbTls: boolean;
 }
 
 function intEnv(value: string | undefined, fallback: number, min: number, max: number): number {
@@ -11,6 +12,14 @@ function intEnv(value: string | undefined, fallback: number, min: number, max: n
   const n = Number.parseInt(value, 10);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
+}
+
+function boolEnv(value: string | undefined, fallback: boolean): boolean {
+  if (value === undefined || value === '') return fallback;
+  const v = value.trim().toLowerCase();
+  if (v === 'true' || v === '1' || v === 'yes') return true;
+  if (v === 'false' || v === '0' || v === 'no') return false;
+  return fallback;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -31,6 +40,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       env.MOCK_IO_URL && env.MOCK_IO_URL !== ''
         ? env.MOCK_IO_URL
         : 'http://mock-io:8081/authorize',
-    dbMaxConns: intEnv(env.DB_MAX_CONNS, 25, 1, 1000),
+    dbMaxConns: intEnv(env.DB_MAX_CONNS, 50, 1, 1000),
+    dbTls: boolEnv(env.DB_TLS, false),
   };
 }

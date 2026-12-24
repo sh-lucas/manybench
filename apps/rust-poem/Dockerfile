@@ -2,6 +2,8 @@ FROM rust:1-bookworm AS builder
 
 WORKDIR /app
 
+ENV CFLAGS="-O3 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_PROGRESS_CALLBACK -DSQLITE_OMIT_SHARED_CACHE -DSQLITE_MAX_MMAP_SIZE=1073741824"
+
 # Cache dependencies first
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir -p src && echo 'fn main() {}' > src/main.rs && \
