@@ -40,21 +40,21 @@ All stacks implement the exact same REST contract against a deterministic **65,0
 
 ## Headline Numbers (v4, Equal `1.0 vCPU` In-Process / Sidecar vs 2-Pod GKE Simulation)
 
-Best stack per column. 11 configurations are the median of 3 runs, the rest a single run; [REPORT.md](REPORT.md) marks which and explains the noise.
+Best stack per column. 14 configs affected by the parity & bug-fix audit were re-measured on the updated harness (`fix/audit-parity-and-bugs`), 11 other configs are the median of 3 runs, and the rest are a single v4 run; [REPORT.md](REPORT.md) documents the methodology and noise.
 
 | Scenario | SQLite `1000m` (`NORMAL` / `Batch`) | SQLite `FULL` (`raw` / `Batch FULL`) | PostgreSQL 17 (`sidecar 1000m` dur / async) | PostgreSQL 17 (`k8s-gke-sim 500m+500m`) | MySQL 8.4 (`sidecar 1000m` dur / async) | MongoDB 8 (`1000m` RS ACID) |
 |---|---|---|---|---|---|---|
-| `mixed_workload` | 904.4 / **955.0 RPS** (`rusqlite`) | 674.4 / **960.3 RPS** (`rusqlite`) | 649.6 / 618.4 RPS (`rust`) | 384.7 RPS (`express`) | 303.1 / 322.9 RPS (`go`/`rust`) | 72.7 RPS |
-| `crud_read` | **15,774 RPS** (`rusqlite`) | — | 4,059 RPS (`go`) | 3,106 RPS (`go`) | 4,518 RPS (`rust`) | 780 RPS |
-| `fts_search` | **1,399 RPS** (`rusqlite`) | — | 1,315 RPS (`rust`) | 940 RPS (`express`) | 332 RPS (`rust`) | 108 RPS |
-| `join_report` | **1,340 RPS** (`rusqlite`) | — | 262 RPS (`rust`) | 145 RPS (`express`) | 170 RPS (`rust`) | 36 RPS |
-| `analytics_report` | **65.2 RPS** (`go-cgo`) | — | 42.8 RPS (`rust`) | 19.7 RPS (`rust`) | 15.1 RPS (`go`) | 1.3 RPS |
-| `top_products` | 16.2 RPS (`node-express`) | — | **17.8 RPS** (`nestjs`) | 8.2 RPS (`express`) | 4.3 RPS (`go`) | 0.0 RPS (timeout) |
-| `csv_export` | **11.2 RPS** (`rusqlite`) | — | 5.1 RPS (`rust`) | 3.8 RPS (`rust`) | 2.1 RPS (`rust`) | 0.0 RPS (err) |
-| `crud_write` | 1,541 / **3,161 RPS** (`go-cgo`/`rusqlite`) | 222 / **1,623 RPS** (`rusqlite`) | 1,352 / 2,307 RPS (`gin`/`go`) | 1,037 RPS (`go`) | 929 / 1,603 RPS (`gin`/`go`) | 94 RPS (387 err) |
-| `tx_orders` | 1,729 / **3,099 RPS** (`express`/`rusqlite`) | 230 / **2,160 RPS** (`rusqlite`) | 995 / 1,223 RPS (`rust`) | 473 RPS (`go`) | 1,061 / 1,417 RPS (`rust`) | 253 RPS |
-| `io_in_tx` | 37.8 / 37.8 RPS (lock wall) | 32.8 / 32.9 RPS | 554 / **773 RPS** (`rust`) | 445 RPS (`go`) | 544 / 717 RPS (`rust`/`go`) | 177 RPS |
-| `image_upload` | 264 RPS (`gin`) | 152 RPS (`go`) | 253 / **467 RPS** (`express`/`go`) | 274 RPS (`go`) | 251 / 268 RPS (`go`/`rust`) | 135 RPS |
+| `mixed_workload` | **856.5** / 955.0 RPS (`go-cgo`/`rusqlite`) | 674.4 / 960.3 RPS (`rusqlite`) | 687.8 / 618.4 RPS (`rust`) | 351.0 RPS (`go`) | 315.8 / 322.9 RPS (`rust`) | 123.3 RPS |
+| `crud_read` | **15,586 RPS** (`rusqlite`) | — | 4,502 RPS (`rust`) | 2,931 RPS (`go`) | 5,204 RPS (`rust`) | 958 RPS |
+| `fts_search` | 1,402 RPS (`rusqlite`) | — | **1,409 RPS** (`rust`) | 904 RPS (`express`) | 328 RPS (`rust`) | 111 RPS |
+| `join_report` | **1,366 RPS** (`rusqlite`) | — | 266 RPS (`rust`) | 142 RPS (`express`) | 171 RPS (`rust`) | 27 RPS |
+| `analytics_report` | **65.2 RPS** (`go-cgo`) | — | 43.2 RPS (`rust`) | 21.6 RPS (`express`) | 15.1 RPS (`go`) | 1.3 RPS |
+| `top_products` | 16.2 RPS (`node-express`) | — | **18.7 RPS** (`nestjs`) | 8.2 RPS (`express`) | 4.3 RPS (`go`) | 1.3 RPS |
+| `csv_export` | **11.2 RPS** (`rusqlite`) | — | 5.0 RPS (`rust`) | 3.8 RPS (`rust`) | 2.0 RPS (`rust`) | 0.0 RPS (8 err) |
+| `crud_write` | **1,564** / 3,161 RPS (`rust`/`rusqlite`) | 222 / 1,623 RPS (`rusqlite`) | 1,388 / 2,307 RPS (`rust`/`go`) | 1,141 RPS (`go`) | 929 / 1,603 RPS (`gin`/`go`) | 392 RPS |
+| `tx_orders` | **1,860** / 3,099 RPS (`rusqlite`) | 230 / 2,160 RPS (`rusqlite`) | 1,076 / 1,223 RPS (`rust`) | 480 RPS (`express`) | 1,083 / 1,417 RPS (`rust`) | 255 RPS |
+| `io_in_tx` | 37.8 / 37.8 RPS (lock wall) | 32.8 / 32.9 RPS | 554 / **773 RPS** (`rust`) | 481 RPS (`rust`) | 543 / 717 RPS (`rust`/`go`) | 181 RPS (5 err) |
+| `image_upload` | **350 RPS** (`gin`) | 152 RPS (`go`) | 272 / **467 RPS** (`rust`/`go`) | 204 RPS (`go`) | 251 / 268 RPS (`go`/`rust`) | 151 RPS |
 
 ## Repository Layout
 

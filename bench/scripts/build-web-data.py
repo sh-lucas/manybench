@@ -370,13 +370,13 @@ def main():
                 "color": "#3ca37c",
                 "config": "postgres:17-alpine, WAL 64MB, random_page_cost=1.5, jit=off, search_tsv STORED + GIN, pool 50",
                 "pros": [
-                    "Líder em concorrência multi-escritor (io_in_tx: 554 durável / 773 async) e top_products (17,2–17,8 RPS).",
-                    "Com random_page_cost=1.5, analytics subiu ~70% para ~40–43 RPS em todos os drivers e mixed chegou a 650 RPS (2× acima do MySQL).",
+                    "Líder em concorrência multi-escritor (io_in_tx: 554 durável / 773 async), FTS (1.409 RPS) e top_products (18,7 RPS).",
+                    "Com random_page_cost=1.5 e sem test_before_acquire no sqlx, analytics fica em ~40–43 RPS e mixed chegou a 688 RPS (2,2× acima do MySQL).",
                     "Consumo moderado de RAM (~200–255 MB).",
                 ],
                 "cons": [
-                    "Em OLTP simples (crud_read), fica ~8–14% atrás do MySQL 8.4.",
-                    "Em 2-Pod 500m+500m, a cota rígida corta analíticas e mixed quase pela metade (650 → 310–372 RPS).",
+                    "Em OLTP simples (crud_read), fica ~13% atrás do MySQL 8.4 (4.502 vs 5.204 RPS).",
+                    "Em 2-Pod 500m+500m, a cota rígida corta analíticas e mixed quase pela metade (688 → 339–351 RPS).",
                 ],
             },
             {
@@ -385,12 +385,12 @@ def main():
                 "color": "#c98b3c",
                 "config": "mysql:8.4, sem binlog (paridade single-node), redo 64MB, perf_schema off",
                 "pros": [
-                    "Vence Postgres em OLTP simples: crud_read (4.518 vs 3.910 RPS), tx_orders async (1.417 vs 1.223) e 2-Pod GKE tx_orders (+27–33%).",
+                    "Vence Postgres em OLTP simples: crud_read (5.204 vs 4.502 RPS), tx_orders async (1.417 vs 1.223) e 2-Pod GKE tx_orders (671 vs 480).",
                     "RAM ~330 MB com performance_schema desativado.",
                 ],
                 "cons": [
-                    "Fica muito atrás do Postgres em SQL analítico: FTS (4× menor), top_products (4,4×), analytics (2,9×), CSV (2,4×) e mixed_workload (2× menor: 290–303 vs 609–650 RPS).",
-                    "p99 no mixed_workload fica em 1,7–2,1s (vs ~600–700ms no Postgres e ~170–250ms no SQLite C).",
+                    "Fica muito atrás do Postgres em SQL analítico: FTS (4,3× menor), top_products (4,3×), analytics (2,9×), CSV (2,5×) e mixed_workload (2,2× menor: 316 vs 688 RPS).",
+                    "p99 no mixed_workload fica em 1,7–2,3s (vs ~590–700ms no Postgres e ~170–220ms no SQLite C).",
                 ],
             },
             {
@@ -399,11 +399,12 @@ def main():
                 "color": "#8c78bd",
                 "config": "mongo:8 Replica Set (rs0) com transações ACID reais",
                 "pros": [
-                    "Suporta transações multi-documento reais sem lock global de escrita (io_in_tx supera SQLite: 177 vs ~36 RPS).",
+                    "Suporta transações multi-documento reais sem lock global de escrita (io_in_tx supera SQLite: 181 vs ~38 RPS).",
+                    "Após projetar campos mínimos nos $lookup e corrigir transações, crud_write (392 RPS) e top_products (1,3 RPS) rodam com 0 erros.",
                 ],
                 "cons": [
-                    "Último colocado em todos os cenários relacionais e mistos (72,7 RPS no mixed_workload v4).",
-                    "Erros/timeouts sob $lookup pesado (top_products, csv_export) e 387 erros em crud_write.",
+                    "Último colocado em todos os cenários relacionais e mistos (123,3 RPS no mixed_workload).",
+                    "csv_export em 50k docs com 3 $lookup ainda falha por timeout (8 erros) e io_in_tx teve 5 WriteConflict (409) sob contenção.",
                 ],
             },
         ],
@@ -416,7 +417,7 @@ def main():
                 "runtime": "Rust 2024, Poem 3, rusqlite 0.44 (C -O3)",
                 "color": "#d95f36",
                 "pros": [
-                    "Lidera crud_read (15.774), join_report (1.340), csv_export (11,2, cerca de 13× o sqlx) e batch writes (3.161 / 3.099 RPS). No mixed (904) e no FTS (1.399) empata com os outros drivers C.",
+                    "Lidera crud_read (15.586), join_report (1.366), csv_export (11,2, cerca de 6× o sqlx otimizado), tx_orders (1.860) e batch writes (3.161 / 3.099 RPS). No mixed (833) e no FTS (1.402) empata com os outros drivers C.",
                     "Apenas 4,1 MB RAM anon em leitura; elimina o gargalo de canal por linha do sqlx-sqlite.",
                 ],
                 "cons": [
@@ -446,11 +447,11 @@ def main():
                 "runtime": "Rust 2024, Tokio, SQLx 0.8 (SQLite/PG/MySQL)",
                 "color": "#c8714a",
                 "pros": [
-                    "Na frente ou empatado em PG/MySQL: 650 RPS no PG mixed, 4.518 MySQL read, 5,1 PG CSV, 773 io_in_tx async.",
+                    "Lidera PG e MySQL: 688 RPS no PG mixed, 4.502 PG read, 1.409 PG FTS, 5.204 MySQL read, 5,0 PG CSV, 773 io_in_tx async.",
                     "Menor RAM anônima: 3,0–3,5 MB.",
                 ],
                 "cons": [
-                    "No SQLite, sqlx-sqlite usa canal async por linha: CSV fica em 0,8 RPS (cerca de 13× atrás do rusqlite) e mixed em 704 RPS.",
+                    "No SQLite, mesmo com -O3 e sem test_before_acquire (13.005 read / 756 mixed), o canal async por linha do sqlx-sqlite limita CSV a 1,8 RPS (~6× atrás do rusqlite).",
                 ],
             },
             {
@@ -504,10 +505,10 @@ def main():
                 "runtime": "Node 24, NestJS 10, TypeORM 0.3",
                 "color": "#a8739e",
                 "pros": [
-                    "774 RPS no SQLite mixed (better-sqlite3); em queries puramente DB-bound no PG/MySQL acompanha o Express.",
+                    "816 RPS no SQLite mixed e 4.387 RPS no SQLite read (com reader dedicado + better-sqlite3); lidera top_products PG (18,7 RPS).",
                 ],
                 "cons": [
-                    "Framework + ORM reduzem CRUD simples em 25–50%, PG mixed em -19% (477 vs 590) e consomem 2–3× mais RAM que Express (~139–165 MB).",
+                    "Framework + TypeORM ainda deixam PG mixed -31% atrás do Rust (474 vs 688) e consomem 2–3× mais RAM que Express.",
                 ],
             },
             {
@@ -515,13 +516,13 @@ def main():
                 "name": "Java 25 · Spring",
                 "short": "Java Spring",
                 "family": "java",
-                "runtime": "Temurin 25, Spring Boot 4 (aquecido)",
+                "runtime": "Temurin 25, Spring Boot 4 (JdbcTemplate, aquecido)",
                 "color": "#bfa04a",
                 "pros": [
-                    "Empata em queries puramente DB-bound no PG (analytics 42,6 RPS, CSV 3,4 RPS) após aquecimento JIT.",
+                    "Após migrar hot paths de JPA para JdbcTemplate: 472 RPS no PG mixed (+29%), 1.063 crud_write (+117%), 809 tx_orders (+106%) e 977 FTS (+66%).",
                 ],
                 "cons": [
-                    "Maior pegada de memória (~449–487 MB anon) e menor throughput em cargas com alto volume de queries simples (367 PG mixed / 165 MySQL mixed).",
+                    "Maior pegada de memória (~449–487 MB anon) e menor throughput em crud_read simples (1.446 PG / 1.287 MySQL).",
                 ],
             },
             {
@@ -532,10 +533,10 @@ def main():
                 "runtime": "Node 24, mongodb driver",
                 "color": "#8c78bd",
                 "pros": [
-                    "Transações ACID multi-documento validadas no Replica Set.",
+                    "Transações ACID multi-documento validadas no Replica Set; crud_write (392 RPS) e top_products (1,3 RPS) sem erros após projeção enxuta nos $lookup.",
                 ],
                 "cons": [
-                    "Gargalo severo em $lookup multi-coleção e agregações complexas (72,7 RPS no mixed v4).",
+                    "Gargalo severo em $lookup multi-coleção e agregações complexas (123,3 RPS no mixed; csv_export ainda dá timeout em 50k docs).",
                 ],
             },
         ],
@@ -575,10 +576,10 @@ def main():
             {
                 "id": "mongo-errors",
                 "severity": "alta",
-                "title": "MongoDB 8 teve erros em 3 cenários sob 1000m",
-                "affected": "node-express-mongo (top_products, csv_export, crud_write)",
-                "detail": "top_products (16 timeouts) e csv_export (358 erros de connection refused) falharam sob $lookup em 50k pedidos; crud_write teve 387 erros em 1.520 reqs.",
-                "fix": "Modelagem orientada a documentos exige desnormalização para evitar $lookup pesado.",
+                "title": "MongoDB 8 ainda falha no csv_export sob 1000m",
+                "affected": "node-express-mongo (csv_export, io_in_tx)",
+                "detail": "Após projeção mínima nos $lookup e correção de transações, top_products (1,3 RPS) e crud_write (392 RPS) zeraram erros, mas csv_export (50k docs com 3 $lookup) ainda teve 8 timeouts e io_in_tx teve 5 WriteConflict (409) sem retry de HTTP externo.",
+                "fix": "Modelagem orientada a documentos exige desnormalização para evitar $lookup pesado em exportações de 50k linhas.",
             },
             {
                 "id": "shared-host",
